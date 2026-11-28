@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SHIFT 00</title>
+  <meta name="description" content="SHIFT 00 — a co-op psychological survival horror game by lewiscoded. Your shift was never scheduled." />
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="css/style.css" />
+
+  <!-- PeerJS: peer-to-peer multiplayer (no server needed) -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <!-- three.js, loaded as an ES module -->
+  <script type="importmap">
+    { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+  </script>
+</head>
+<body>
+  <div id="game-container"></div>
+  <div id="scanlines"></div>
+
+  <div id="ui">
+    <!-- ================= MAIN MENU ================= -->
+    <section id="screen-menu" class="screen">
+      <div class="menu-box">
+        <h1 class="title">SHIFT <span>00</span></h1>
+        <p class="tagline">Your shift was never scheduled.</p>
+
+        <label class="field"><span>Name</span><input id="input-name" maxlength="14" placeholder="Worker" autocomplete="off" /></label>
+
+        <div class="menu-buttons">
+          <button id="btn-solo">Solo Shift</button>
+          <button id="btn-host">Host Shift</button>
+          <div class="join-row">
+            <input id="input-code" maxlength="5" placeholder="CODE" autocomplete="off" />
+            <button id="btn-join">Join</button>
+          </div>
+        </div>
+        <p id="menu-status" class="status"></p>
+
+        <details class="controls">
+          <summary>Controls</summary>
+          <ul>
+            <li><b>WASD</b> move &nbsp; <b>Mouse</b> look</li>
+            <li><b>Shift</b> run (loud) &nbsp; <b>F</b> flashlight</li>
+            <li><b>E</b> interact / hide &nbsp; <b>G</b> drop item</li>
+            <li><b>Esc</b> release mouse</li>
+          </ul>
+        </details>
+        <button id="btn-wipe" class="small">Wipe entity memory</button>
+      </div>
+      <footer class="brand">lewiscoded</footer>
+    </section>
+
+    <!-- ================= LOBBY ================= -->
+    <section id="screen-lobby" class="screen hidden">
+      <div class="menu-box">
+        <h2>BREAK ROOM</h2>
+        <p class="code-label">Shift code — give this to your crew</p>
+        <p id="lobby-code" class="code">-----</p>
+        <ul id="lobby-players"></ul>
+        <label class="field"><span>Location</span><select id="lobby-map"></select></label>
+        <p id="lobby-map-desc" class="status"></p>
+        <button id="btn-start">Clock In</button>
+        <p id="lobby-wait" class="status hidden">Waiting for the host to clock in...</p>
+        <button id="btn-leave" class="small">Leave</button>
+      </div>
+    </section>
+
+    <!-- ================= HUD ================= -->
+    <section id="hud" class="hidden">
+      <div id="crosshair"></div>
+      <div id="workorder">
+        <h3>WORK ORDER — SHIFT 00</h3>
+        <ul id="task-list"></ul>
+      </div>
+      <div id="clock">12:00 AM</div>
+      <div id="prompt" class="hidden"></div>
+      <div id="holdbar" class="hidden"><div id="holdbar-fill"></div></div>
+      <div id="carrying" class="hidden"></div>
+      <div id="bars">
+        <div class="bar"><span>STAMINA</span><div class="track"><div id="bar-stamina"></div></div></div>
+        <div class="bar"><span>BATTERY</span><div class="track"><div id="bar-battery"></div></div></div>
+      </div>
+      <div id="spectate" class="hidden"></div>
+      <div id="toasts"></div>
+    </section>
+
+    <!-- ================= PAUSE ================= -->
+    <section id="screen-pause" class="screen overlay hidden">
+      <div class="menu-box">
+        <h2>OFF THE CLOCK</h2>
+        <p class="status">The shift keeps going without you.</p>
+        <button id="btn-resume">Resume</button>
+        <button id="btn-quit" class="small">Leave shift</button>
+      </div>
+    </section>
+
+    <!-- ================= END ================= -->
+    <section id="screen-end" class="screen hidden">
+      <div class="menu-box">
+        <h2 id="end-title"></h2>
+        <p id="end-sub" class="status"></p>
+        <h3 class="learned">WHAT IT LEARNED</h3>
+        <ul id="end-recap"></ul>
+        <button id="btn-return">Continue</button>
+      </div>
+    </section>
+
+    <div id="fade"></div>
+  </div>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
