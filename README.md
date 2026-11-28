@@ -2,6 +2,8 @@
 
 > *Your shift was never scheduled.*
 
+**▶ Play: https://lewiscoded.github.io/SHIFT-00/**
+
 **SHIFT 00** is a first-person co-op psychological survival horror game that runs in the browser. Up to 4 players are called in for a night shift that doesn't exist. They work through a job while something in the dark hunts them, and **it learns their habits from shift to shift.**
 
 - **Developer:** lewiscoded
