@@ -7,13 +7,15 @@
 
 import * as THREE from 'three';
 import { CONFIG } from '../config.js';
+import { Settings } from '../core/Settings.js';
 import { clamp } from '../utils/math.js';
 
 const P = CONFIG.player;
 
 export class LocalPlayer {
-  constructor(camera, spawn) {
+  constructor(camera, spawn, heightAt = () => 0) {
     this.camera = camera;
+    this.heightAt = heightAt;
     camera.rotation.order = 'YXZ'; // yaw first, then pitch — standard FPS camera
 
     this.pos = { x: spawn[0], z: spawn[1] };
@@ -30,18 +32,28 @@ export class LocalPlayer {
     this.hiddenSpot = null;
     this.bobTime = 0;
     this.stepTimer = 0;
+    this.lastLook = { dx: 0, dy: 0 };
     this.onStep = null; // (sprinting) => {} — used for footstep sounds
 
-    // Flashlight is attached to the camera so it points where you look
-    this.flashlight = new THREE.SpotLight(0xfff1d6, CONFIG.render.flashlightIntensity, 30, 0.42, 0.55, 2);
-    this.flashlight.position.set(0.15, -0.12, 0);
-    this.flashlight.target.position.set(0, 0, -1);
-    this.flashlight.intensity = 0;
-    camera.add(this.flashlight, this.flashlight.target);
+    // Flashlight attached to the camera, with real shadows (the only
+    // light that casts them, besides the moon). Other players' lights
+    // show a visible beam; yours doesn't (a cone seen from inside looks wrong).
+    const L = new THREE.SpotLight(0xfff1d6, 0, 32, 0.42, 0.55, 2);
+    L.position.set(0.2, -0.15, 0);
+    L.target.position.set(0, 0, -1);
+    L.castShadow = true;
+    L.shadow.mapSize.set(512, 512);
+    L.shadow.camera.near = 0.2;
+    L.shadow.camera.far = 30;
+    L.shadow.bias = -0.002;
+    this.flashlight = L;
+    camera.add(L, L.target);
 
     this.applyCamera();
   }
 
+  // Lights are dimmed to 0 rather than hidden: hiding a light makes
+  // three.js recompile every material, which causes a stutter.
   setLight(on) {
     this.flashlight.intensity = on ? CONFIG.render.flashlightIntensity : 0;
   }
@@ -60,9 +72,12 @@ export class LocalPlayer {
   }
 
   update(dt, input, look, collision) {
+    this.lastLook = look;
+    const sens = P.mouseSensitivity * (Settings.get('sensitivity') || 1);
+
     // ---- look ----
-    this.yaw -= look.dx * P.mouseSensitivity;
-    this.pitch -= look.dy * P.mouseSensitivity;
+    this.yaw -= look.dx * sens;
+    this.pitch -= look.dy * sens;
     const maxPitch = this.hiddenSpot ? 0.5 : 1.45;
     this.pitch = clamp(this.pitch, -maxPitch, maxPitch);
 
@@ -76,9 +91,6 @@ export class LocalPlayer {
     } else {
       this.battery = Math.min(100, this.battery + P.flashlightRecharge * dt);
     }
-    // Flicker when the battery is low.
-    // (Lights are dimmed to 0 rather than hidden: hiding a light makes
-    //  three.js recompile every material, which causes a stutter.)
     const flicker = this.battery < 15 && Math.random() < 0.08;
     this.setLight(this.flashOn && !flicker);
 
@@ -132,10 +144,10 @@ export class LocalPlayer {
   applyCamera() {
     if (this.hiddenSpot) {
       const v = this.hiddenSpot.view;
-      this.camera.position.set(v[0], v[1], v[2]);
+      this.camera.position.set(v[0], v[1] + this.heightAt(v[0], v[2]), v[2]);
     } else {
       const bob = this.moving ? Math.sin(this.bobTime) * 0.04 : 0;
-      this.camera.position.set(this.pos.x, P.eyeHeight + bob, this.pos.z);
+      this.camera.position.set(this.pos.x, this.heightAt(this.pos.x, this.pos.z) + P.eyeHeight + bob, this.pos.z);
     }
     this.camera.rotation.set(this.pitch, this.yaw, 0);
   }

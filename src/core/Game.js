@@ -12,17 +12,20 @@
 
 import * as THREE from 'three';
 import { CONFIG, PLAYER_COLORS } from '../config.js';
+import { Settings } from './Settings.js';
 import { PSXRenderer } from '../render/Renderer.js';
 import { Input } from './Input.js';
 import { HostSession } from './HostSession.js';
+import { MenuBackdrop } from './MenuBackdrop.js';
 import { AudioManager } from '../audio/AudioManager.js';
 import { UI } from '../ui/UI.js';
 import { Network } from '../net/Network.js';
 import { World } from '../world/World.js';
 import { LocalPlayer } from '../player/LocalPlayer.js';
+import { Viewmodel } from '../player/Viewmodel.js';
 import { EntityMemory } from '../entity/EntityMemory.js';
 import { MAP_LIST, getMap } from '../maps/index.js';
-import { dist2D, yawFromDir } from '../utils/math.js';
+import { dist2D, yawFromDir, clamp } from '../utils/math.js';
 
 // Used when the mouse isn't locked, so keys don't move you behind menus.
 const NO_INPUT = { isDown: () => false, wasPressed: () => false };
@@ -30,7 +33,7 @@ const NO_INPUT = { isDown: () => false, wasPressed: () => false };
 export class Game {
   constructor() {
     this.renderer = new PSXRenderer(document.getElementById('game-container'));
-    this.camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.05, 200);
+    this.camera = new THREE.PerspectiveCamera(Settings.get('fov'), window.innerWidth / window.innerHeight, 0.05, 200);
     this.renderer.onResize = (w, h) => {
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
@@ -38,6 +41,8 @@ export class Game {
     this.input = new Input(this.renderer.canvas);
     this.audio = new AudioManager();
     this.net = new Network();
+    this.backdrop = new MenuBackdrop(this.camera);
+
     this.ui = new UI({
       onSolo: (name) => this.playSolo(name),
       onHost: (name) => this.hostShift(name),
@@ -47,10 +52,16 @@ export class Game {
       onMapChange: (id) => this.changeMap(id),
       onResume: () => this.input.requestLock(),
       onReturn: () => this.returnToLobby(),
+      onFirstClick: () => this.wakeAudio(),
       onWipe: () => {
         EntityMemory.wipeAll();
         this.ui.status('It has forgotten your crew... for now.');
       },
+    });
+
+    Settings.onChange((key, value) => {
+      if (key === 'fov') { this.camera.fov = value; this.camera.updateProjectionMatrix(); }
+      if (key === 'volume') this.audio.setVolume(value);
     });
 
     this.mode = 'menu';   // menu | lobby | playing | ended
@@ -62,9 +73,11 @@ export class Game {
     this.world = null;
     this.session = null;  // HostSession — host only
     this.local = null;    // LocalPlayer
+    this.viewmodel = null;
     this.map = null;
     this.snap = null;     // latest snapshot from the host
     this.shiftToken = 0;  // cancels timers from an old shift
+    this.fear = 0;
 
     this.time = 0;
     this.netTimer = 0;
@@ -73,11 +86,23 @@ export class Game {
       if (this.mode === 'playing') this.ui.setPaused(!locked);
     };
     this.bindNetwork();
+
+    // Build the menu scene, then reveal the menu
+    this.backdrop.start();
     this.ui.showMenu();
+    this.ui.loaded();
 
     this.clock = new THREE.Clock();
     this.loop = this.loop.bind(this);
     requestAnimationFrame(this.loop);
+  }
+
+  // Browsers only allow audio after a click.
+  wakeAudio() {
+    const first = !this.audio.ctx;
+    this.audio.init();
+    this.audio.setVolume(Settings.get('volume'));
+    if (first && !this.world) this.audio.startAmbient();
   }
 
   // =========================================================
@@ -85,7 +110,7 @@ export class Game {
   // =========================================================
 
   playSolo(name) {
-    this.audio.init();
+    this.wakeAudio();
     this.net.startOffline();
     this.localId = 'host';
     this.lobby = [{ id: 'host', name, color: PLAYER_COLORS[0] }];
@@ -93,7 +118,7 @@ export class Game {
   }
 
   async hostShift(name) {
-    this.audio.init();
+    this.wakeAudio();
     this.ui.status('Opening a shift...');
     try {
       this.code = await this.net.host();
@@ -108,7 +133,7 @@ export class Game {
 
   async joinShift(name, code) {
     if (!code.trim()) { this.ui.status('Enter a shift code first.'); return; }
-    this.audio.init();
+    this.wakeAudio();
     this.ui.status('Connecting...');
     try {
       await this.net.join(code);
@@ -120,7 +145,7 @@ export class Game {
   }
 
   showLobby() {
-    this.ui.showLobby({ code: this.code, players: this.lobby, isHost: this.net.isHost, maps: MAP_LIST, mapId: this.mapId });
+    this.ui.showLobby({ code: this.code, players: this.lobby, isHost: this.net.isHost, maps: MAP_LIST, mapId: this.mapId, localId: this.localId });
   }
 
   broadcastLobby() {
@@ -142,11 +167,13 @@ export class Game {
     this.teardownShift();
     this.net.close();
     this.mode = 'menu';
+    this.backToBackdrop();
     this.ui.showMenu();
   }
 
   returnToLobby() {
     this.teardownShift();
+    this.backToBackdrop();
     if (this.net.offline) {
       this.mode = 'menu';
       this.ui.showMenu();
@@ -154,6 +181,11 @@ export class Game {
     }
     this.mode = 'lobby';
     this.showLobby();
+  }
+
+  backToBackdrop() {
+    this.backdrop.start();
+    if (this.audio.ctx) this.audio.startAmbient();
   }
 
   // =========================================================
@@ -179,6 +211,7 @@ export class Game {
       this.teardownShift();
       this.net.close();
       this.mode = 'menu';
+      this.backToBackdrop();
       this.ui.showMenu('Lost connection to the host.');
     });
   }
@@ -263,14 +296,21 @@ export class Game {
   // Runs on every machine.
   beginShift(msg) {
     this.teardownShift();
+    this.backdrop.stop();
+
     const map = getMap(msg.mapId);
+    const me = msg.players.find((p) => p.id === this.localId);
+    this.ui.clockIn(me?.name || 'Worker', map.name);
+
     this.map = map;
     this.world = new World(map);
     this.world.scene.add(this.camera);
 
     const idx = Math.max(0, msg.players.findIndex((p) => p.id === this.localId));
-    this.local = new LocalPlayer(this.camera, map.spawns[idx % map.spawns.length]);
+    this.local = new LocalPlayer(this.camera, map.spawns[idx % map.spawns.length], this.world.heightAt);
     this.local.onStep = (sprint) => this.audio.footstep(sprint);
+    this.viewmodel = new Viewmodel(me?.color || PLAYER_COLORS[0]);
+    this.world.viewmodel = this.viewmodel;
 
     if (this.net.isHost) {
       this.session = new HostSession({ map, world: this.world, lobbyPlayers: msg.players, emit: (e) => this.emitEvent(e) });
@@ -288,6 +328,7 @@ export class Game {
     this.scareTimer = 0;
     this.entityStepTimer = 0;
     this.generatorPos = null;
+    this.fear = 0;
 
     this.mode = 'playing';
     this.input.enabled = true;
@@ -297,9 +338,10 @@ export class Game {
 
     this.audio.startAmbient();
     const later = this.laterFn();
-    later(1500, () => { this.audio.radio(); this.ui.toast(`RADIO — ${map.intro.radio}`, 'radio'); });
-    later(4500, () => this.ui.toast('[WASD] move   [Shift] run   [F] flashlight   [E] interact   [G] drop', 'hint'));
-    if (msg.shiftsSeen > 0) later(9000, () => this.ui.toast('...you came back.', 'whisper'));
+    later(2600, () => this.ui.banner('SHIFT 00', `${map.name.toUpperCase()} — 12:00 AM`));
+    later(3800, () => { this.audio.radio(); this.ui.toast(map.intro.radio.replace(/^Dispatch:\s*/, ''), 'radio', 'DISPATCH'); });
+    later(7500, () => this.ui.toast('WASD move · SHIFT run · F flashlight · E interact · G drop', 'hint'));
+    if (msg.shiftsSeen > 0) later(12000, () => this.ui.toast('...you came back.', 'whisper', '???'));
   }
 
   // setTimeout that is cancelled if the shift ends first.
@@ -317,8 +359,11 @@ export class Game {
     this.world = null;
     this.session = null;
     this.local = null;
+    this.viewmodel = null;
     this.snap = null;
+    this.fear = 0;
     this.renderer.flash = 0;
+    this.renderer.fear = 0;
     this.input.enabled = false;
     this.input.exitLock();
     this.ui.setPaused(false);
@@ -338,11 +383,12 @@ export class Game {
         break;
       case 'radio':
         this.audio.radio();
-        this.ui.toast(`RADIO — ${e.text}`, 'radio');
+        this.ui.toast(e.text.replace(/^Dispatch:\s*/, ''), 'radio', 'DISPATCH');
         break;
       case 'taskDone':
         this.audio.blip();
-        this.ui.toast(`${e.by}: ${e.label} ✓`);
+        this.ui.toast(`${e.by} — ${e.label}`, 'task');
+        this.ui.taskDone(e.id);
         if (e.sound === 'generator') {
           this.audio.generator(true);
           this.generatorPos = this.map.tasks.find((t) => t.id === e.id)?.pos || null;
@@ -350,7 +396,7 @@ export class Game {
         break;
       case 'final':
         this.audio.blip();
-        this.ui.toast(`NEW OBJECTIVE — ${e.text}`, 'objective');
+        this.ui.banner('NEW OBJECTIVE', e.text.toUpperCase());
         break;
       case 'chase':
         this.audio.stinger();
@@ -360,7 +406,7 @@ export class Game {
         break;
       case 'overtime':
         this.audio.stinger();
-        this.ui.toast("6:00 AM. Your shift is over. It isn't.", 'whisper');
+        this.ui.banner('6:00 AM', "YOUR SHIFT IS OVER. IT ISN'T.");
         break;
       case 'caught':
         if (e.id === this.localId) {
@@ -378,7 +424,7 @@ export class Game {
           this.input.enabled = false;
           this.input.exitLock();
           this.ui.setPaused(false);
-          this.ui.showEnd(e);
+          this.ui.showEnd(e, this.map);
         });
         break;
     }
@@ -395,10 +441,15 @@ export class Game {
 
     if (this.world && (this.mode === 'playing' || this.mode === 'ended')) {
       this.updateShift(dt);
-      this.renderer.render(this.world.scene, this.camera, this.time);
+      this.renderer.render(this.world.scene, this.camera, this.time, this.viewmodel?.scene);
+    } else if (this.backdrop.active) {
+      this.renderer.fear = 0;
+      this.backdrop.update(dt, this.time);
+      this.renderer.render(this.backdrop.world.scene, this.camera, this.time);
     } else {
       this.renderer.clear();
     }
+    this.ui.tick(dt);
     this.input.endFrame();
   }
 
@@ -414,10 +465,12 @@ export class Game {
     }
 
     // ---- you ----
+    let look = { dx: 0, dy: 0 };
     if (this.mode === 'playing' && alive) {
-      const look = this.input.consumeMouse();
+      const raw = this.input.consumeMouse();
       const active = this.input.locked;
-      this.local.update(dt, active ? this.input : NO_INPUT, active ? look : { dx: 0, dy: 0 }, this.world.collision);
+      if (active) look = raw;
+      this.local.update(dt, active ? this.input : NO_INPUT, look, this.world.collision);
       this.updateInteraction(dt, me);
       this.world.spectatingId = null;
     } else {
@@ -442,8 +495,18 @@ export class Game {
       this.net.send({ type: 'state', s: this.local.netState() });
     }
 
-    this.world.update(dt, this.time, this.localId, this.camera);
+    const flashOn = alive && this.local.flashOn && !this.local.hiddenSpot;
+    this.world.update(dt, this.time, this.localId, this.camera, flashOn);
+    this.viewmodel.update(dt, this.camera, {
+      look,
+      moving: this.local.moving,
+      sprinting: this.local.sprinting,
+      bobTime: this.local.bobTime,
+      flashOn,
+      visible: alive && !this.local.hiddenSpot && this.scareTimer <= 0 && this.mode === 'playing',
+    });
     this.updateScare(dt);
+    this.updateFear(dt, alive);
     this.updateAudio(dt, alive);
     this.updateHUD(me, alive);
   }
@@ -454,7 +517,7 @@ export class Game {
     if (!me || !this.input.locked) { this.ui.prompt(null); this.ui.hold(0); return; }
 
     if (me.h) {
-      this.ui.prompt('[E] Leave hiding spot');
+      this.ui.prompt('Leave hiding spot');
       this.ui.hold(0);
       if (this.input.wasPressed('KeyE') && I.cooldown <= 0) {
         this.sendInteract({ kind: 'unhide' });
@@ -477,13 +540,13 @@ export class Game {
     if (best.id !== I.targetId) { I.targetId = best.id; I.progress = 0; }
 
     if (best.disabled) {
-      this.ui.prompt(best.label, true);
+      this.ui.prompt(best.label, { disabled: true });
       this.ui.hold(0);
       return;
     }
 
     if (!best.hold) {
-      this.ui.prompt(`[E] ${best.label}`);
+      this.ui.prompt(best.label);
       this.ui.hold(0);
       if (this.input.wasPressed('KeyE') && I.cooldown <= 0) {
         this.sendInteract(best.action);
@@ -492,7 +555,7 @@ export class Game {
       return;
     }
 
-    this.ui.prompt(`[Hold E] ${best.label}`);
+    this.ui.prompt(best.label, { hold: true });
     if (this.input.isDown('KeyE') && I.cooldown <= 0) {
       I.progress += dt;
       this.ui.hold(I.progress / best.hold);
@@ -513,10 +576,10 @@ export class Game {
     if (this.scareTimer > 0 || !this.snap) return;
     const others = Object.entries(this.snap.players).filter(([id, p]) => id !== this.localId && p.a && !p.o);
     const me = this.snap.players[this.localId];
-    const prefix = me?.o ? 'You clocked out.' : 'You were taken.';
+    const prefix = me?.o ? 'YOU CLOCKED OUT' : 'YOU WERE TAKEN';
     if (!others.length) {
       this.world.spectatingId = null;
-      this.spectateLabel = `${prefix} Waiting for the shift to end...`;
+      this.spectateLabel = `${prefix} — waiting for the shift to end`;
       return;
     }
     if (this.input.mouseClicked) this.spectateIndex++;
@@ -526,12 +589,13 @@ export class Game {
     const av = this.world.avatars.get(id);
     if (p.h) {
       const spot = this.map.hidingSpots.find((s) => s.id === p.h);
-      if (spot) this.camera.position.set(...spot.view);
+      if (spot) this.camera.position.set(spot.view[0], spot.view[1] + this.world.heightAt(spot.view[0], spot.view[2]), spot.view[2]);
     } else if (av) {
-      this.camera.position.set(av.group.position.x, CONFIG.player.eyeHeight, av.group.position.z);
+      const gp = av.group.position;
+      this.camera.position.set(gp.x, gp.y + CONFIG.player.eyeHeight, gp.z);
     }
     this.camera.rotation.set(p.pt, p.y, 0);
-    this.spectateLabel = `${prefix} Watching ${p.n} — click to switch`;
+    this.spectateLabel = `${prefix} — watching ${p.n.toUpperCase()} (click to switch)`;
   }
 
   // The entity lunges into your face when it catches you.
@@ -545,18 +609,47 @@ export class Game {
     this.scareTimer -= dt;
     ent.override = true;
     ent.group.visible = true;
+    ent.glowLight.intensity = 2;
 
     const dir = new THREE.Vector3();
     this.camera.getWorldDirection(dir);
     dir.y = 0;
     dir.normalize();
+    // Put its face ~0.55m in front of yours (its body is hunched forward)
     const cp = this.camera.position;
-    ent.group.position.set(cp.x + dir.x * 0.8, cp.y - 2.7, cp.z + dir.z * 0.8);
+    const back = ent.chaseEyes.forward + 0.55;
+    ent.group.position.set(cp.x + dir.x * back, cp.y - ent.chaseEyes.up, cp.z + dir.z * back);
     ent.group.rotation.y = yawFromDir(-dir.x, -dir.z);
+    ent.pose('chase');
+    ent.jaw.rotation.x = 0.9;
     ent.head.rotation.z = (Math.random() - 0.5) * 0.6;
-    this.camera.position.x += (Math.random() - 0.5) * 0.04;
-    this.camera.position.y += (Math.random() - 0.5) * 0.04;
+    this.camera.position.x += (Math.random() - 0.5) * 0.05;
+    this.camera.position.y += (Math.random() - 0.5) * 0.05;
     this.renderer.flash = this.scareTimer > 0.8 ? 0.2 + Math.random() * 0.3 : 0;
+    this.fear = 1;
+  }
+
+  // How scared the screen looks (VHS glitches, static, colour drain).
+  updateFear(dt, alive) {
+    let target = 0;
+    const e = this.snap?.e;
+    if (e && e.s !== 'dormant' && alive) {
+      const ep = this.world.entity.group.position;
+      const cp = this.camera.position;
+      const d = dist2D(cp.x, cp.z, ep.x, ep.z);
+      target = clamp(1 - d / 22, 0, 1) ** 1.4;
+      if (e.s === 'chase') target = Math.min(1, target * 1.4 + (d < 30 ? 0.15 : 0));
+      // Looking right at it makes it worse
+      const dir = new THREE.Vector3();
+      this.camera.getWorldDirection(dir);
+      const dot = (dir.x * (ep.x - cp.x) + dir.z * (ep.z - cp.z)) / Math.max(0.01, d);
+      if (dot > 0.85 && d < 25) target = Math.min(1, target + 0.25 * (1 - d / 25));
+    }
+    if (this.snap?.ph === 'overtime') target = Math.max(target, 0.18);
+    if (this.scareTimer > 0) target = 1;
+    const rate = target > this.fear ? 3 : 0.7;
+    this.fear += (target - this.fear) * Math.min(1, dt * rate);
+    this.renderer.fear = this.fear;
   }
 
   updateAudio(dt, alive) {
@@ -565,7 +658,7 @@ export class Game {
     const cp = this.camera.position;
     if (e && e.s !== 'dormant' && alive) {
       const d = dist2D(cp.x, cp.z, ent.group.position.x, ent.group.position.z);
-      this.audio.heartbeat = d < 16 ? 1 - d / 16 : 0;
+      this.audio.heartbeat = Math.max(this.fear, d < 16 ? 1 - d / 16 : 0);
       this.entityStepTimer -= dt;
       if (ent.speed > 0.5 && this.entityStepTimer <= 0) {
         this.entityStepTimer = ent.speed > 4 ? 0.32 : 0.6;
@@ -584,21 +677,22 @@ export class Game {
     const elapsed = snap ? CONFIG.shiftLengthSec - snap.tl : 0;
 
     const tasks = map.tasks.map((t) => ({
+      id: t.id,
       label: t.label,
       done: !!snap?.tasks[t.id],
       locked: !(t.after || []).every((id) => snap?.tasks[id]),
     }));
-    if (snap?.fin) tasks.push({ label: map.finalObjective.label, done: !!me?.o, locked: false });
-
-    const carrying = me?.cr ? map.items.find((i) => i.id === me.cr)?.label : null;
+    if (snap?.fin) tasks.push({ id: 'final', label: map.finalObjective.label, done: !!me?.o, locked: false, final: true });
 
     this.ui.updateHUD({
       stamina: (this.local.stamina / CONFIG.player.staminaMax) * 100,
       battery: this.local.battery,
+      flashOn: this.local.flashOn,
       clock: formatClock(elapsed),
       overtime: snap?.ph === 'overtime',
-      carrying,
+      carrying: me?.cr ? map.items.find((i) => i.id === me.cr)?.label : null,
       tasks,
+      hidden: !!me?.h,
       spectating: !alive && this.scareTimer <= 0 ? this.spectateLabel : null,
     });
   }
@@ -609,5 +703,5 @@ function formatClock(elapsedSec) {
   const minutes = Math.max(0, (elapsedSec / CONFIG.shiftLengthSec) * 360);
   const h = Math.floor(minutes / 60);
   const m = Math.floor(minutes % 60);
-  return `${h === 0 ? 12 : h}:${String(m).padStart(2, '0')} AM`;
+  return `${h === 0 ? 12 : h}:${String(m).padStart(2, '0')}`;
 }

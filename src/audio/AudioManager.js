@@ -29,6 +29,10 @@ export class AudioManager {
     for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
   }
 
+  setVolume(v) {
+    if (this.master) this.master.gain.value = v;
+  }
+
   get t() { return this.ctx.currentTime; }
 
   // ---------- building blocks ----------

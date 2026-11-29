@@ -4,6 +4,12 @@
 
 **▶ Play: https://lewiscoded.github.io/SHIFT-00/**
 
+| | |
+|---|---|
+| ![Main menu](docs/screenshots/menu.png) | ![Crew roster](docs/screenshots/lobby.png) |
+| ![The cabin](docs/screenshots/cabin.png) | ![Flashlight in the woods](docs/screenshots/woods.png) |
+| ![It's coming](docs/screenshots/entity.png) | |
+
 **SHIFT 00** is a first-person co-op psychological survival horror game that runs in the browser. Up to 4 players are called in for a night shift that doesn't exist. They work through a job while something in the dark hunts them, and **it learns their habits from shift to shift.**
 
 - **Developer:** lewiscoded
@@ -77,46 +83,62 @@ Every system has its own file. The comment at the top of each file explains what
 
 ```
 index.html                 Page + all menu/HUD markup
-css/style.css              Menu + HUD styling
+css/style.css              Interface styling (VHS menus, paper HUD, report)
 src/
   main.js                  Entry point
-  config.js                ⭐ All tunable numbers (speeds, timers, AI, graphics)
+  config.js                ⭐ All tunable numbers (speeds, timers, AI, lighting)
 
   core/
-    Game.js                Screens, main loop, connects everything together
+    Game.js                Screens, main loop, fear system, connects everything
     HostSession.js         The host's "server": clock, tasks, items, hiding, catches
+    MenuBackdrop.js        Live 3D scene behind the main menu
+    Settings.js            Player options (saved in the browser)
     Input.js               Keyboard, mouse, pointer lock
 
   net/Network.js           PeerJS host/join/send/broadcast
 
   render/
-    Renderer.js            PSX pipeline (low-res render + post shader)
-    materials.js           PSX vertex-wobble materials
-    textures.js            Tiny pixel textures generated in code
+    Renderer.js            PSX + VHS pipeline (low-res render, tone mapping, post FX)
+    materials.js           PSX wobble materials, shared material library, light beams
+    textures.js            Pixel textures painted in code (wood, bark, signs, paper...)
 
   world/
     World.js               The 3D scene each player sees (built from the map)
+    Atmosphere.js          Sky, moon, stars, fireflies, flashlight dust
     Collision.js           Top-down collision + line of sight
     NavGraph.js            Waypoint pathfinding (A*) for the entity
 
   maps/
     index.js               Map registry: add new maps here
-    common/props.js        Reusable builders: walls, trees, hiding spots, items, van
-    cabin/cabinMap.js      MAP 1: The Cabin
+    common/props.js        Reusable builders: walls, windows, doors, furniture, lamps, van...
+    common/nature.js       Reusable outdoors: hilly terrain, pines, grass, rocks, logs
+    cabin/cabinMap.js      MAP 1 data: tasks, items, hiding spots, spawns
+    cabin/cabinBuild.js    MAP 1 visuals: the cabin, yard, shed, weather station, forest
 
   entity/
     EntityBrain.js         The AI: wander / investigate / chase / search / stunned
     EntityMemory.js        What it learns, saved between shifts
-    EntityModel.js         What it looks like + animation
+    EntityModel.js         What it looks like + stop-motion animation
 
   player/
     LocalPlayer.js         You: first-person movement, stamina, flashlight
-    Avatar.js              How other players look
+    Viewmodel.js           Your hands + flashlight in first person
+    Avatar.js              How other players look (vest, hard hat, beam, name tag)
 
   tasks/TaskManager.js     The work order
   audio/AudioManager.js    All sounds, generated with Web Audio (no files)
-  ui/UI.js                 Menus, lobby, HUD, end screen
+  ui/UI.js                 Menus, lobby roster, HUD, settings, incident report
+  utils/                   Small maths / random / geometry helpers
 ```
+
+### Graphics notes
+- The scene renders at low resolution (see **Pixel size** in Settings), then a post shader adds filmic tone mapping, colour banding + dithering, a teal/amber grade, a CRT lens curve, chromatic aberration, scanlines and grain.
+- **Fear:** as the entity gets closer, the picture drains of colour, the vignette pulses and the VHS tracking starts to glitch.
+- Your flashlight and the moon cast real shadows. Lights are dimmed rather than hidden, because hiding a light makes three.js recompile every shader and causes a stutter.
+- Textures are painted in code (`render/textures.js`). Use mid-tone colours there: the night darkness comes from the lighting, not from black textures.
+
+### Settings
+Mouse sensitivity, field of view, brightness, volume, pixel size, VHS effects and shadows can be changed in game (main menu or pause). They're saved per browser. Turn off **Shadows** or raise **Pixel size** if it runs slowly.
 
 ### How the multiplayer works
 - The **host's browser runs the real game** (`HostSession`): the clock, tasks, items, hiding spots, and the entity's AI and memory.
@@ -131,18 +153,18 @@ src/
 1. Copy `src/maps/cabin/cabinMap.js` to `src/maps/<name>/<name>Map.js`.
 2. Change the `id`, `name`, `description` and `seed`.
 3. Fill in the data: `spawns`, `entitySpawn`, `items`, `tasks`, `hidingSpots`, `finalObjective`.
-4. Build the scenery in `build(ctx)` using the helpers in `common/props.js` (`addWall`, `solidBox`, `buildHideBox`, `buildForest`, …). Anything that should block movement must add a collider. The helpers do this for you.
+4. Build the scenery in `build(ctx)` using the helpers in `common/props.js` and `common/nature.js` (`createTerrain`, `addWall`, `buildWindow`, `buildHideBox`, `buildPines`, …). Set `ctx.heightAt` from your terrain and return `{ heightAt, setPower, update }`. Anything that should block movement must add a collider. The helpers do this for you.
 5. Return `waypoints` that cover the walkable area. Put one either side of every doorway.
 6. React to tasks in `onTaskComplete(id, api)` (`api.setPower`, `api.radio`, `api.message`, `api.isDone`).
 7. Import it in `src/maps/index.js` and add it to `MAP_LIST`. It shows up in the lobby automatically.
 
 ## Tuning
-Almost every number is in **`src/config.js`**: shift length, calm phase, player speeds and stamina, flashlight battery, entity speeds, sight, hearing, stun timing, and the PSX settings (`pixelScale`, `colorLevels`, `vertexSnap`, fog).
+Almost every number is in **`src/config.js`**: shift length, calm phase, player speeds and stamina, flashlight battery and brightness, entity speeds, sight, hearing, stun timing, and the render settings (`exposure`, `ambient`, `moon`, `colorLevels`, `vertexSnap`, fog).
 
 ---
 
 ## Roadmap (next sets)
-- Opening sequence: boot screen, 3D break-room lobby, time-clock punch-in, van arrival
+- Opening sequence: 3D break-room lobby, van ride in
 - Proximity voice chat (and the entity hearing your real voice)
 - "Wrong" tasks the entity adds to the work order
 - More maps

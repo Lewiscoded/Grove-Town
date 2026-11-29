@@ -6,6 +6,9 @@
   <title>SHIFT 00</title>
   <meta name="description" content="SHIFT 00 — a co-op psychological survival horror game by lewiscoded. Your shift was never scheduled." />
   <link rel="icon" href="data:," />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=VT323&family=Special+Elite&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/style.css" />
 
   <!-- PeerJS: peer-to-peer multiplayer (no server needed) -->
@@ -17,95 +20,189 @@
 </head>
 <body>
   <div id="game-container"></div>
-  <div id="scanlines"></div>
 
   <div id="ui">
+    <!-- VHS on-screen display (menus only) -->
+    <div id="vhs-osd">
+      <span class="osd-tl">▶ PLAY</span>
+      <span class="osd-tr" id="osd-tc">SP 00:00:00</span>
+      <span class="osd-br" id="osd-date">NOV.29 1998</span>
+    </div>
+
+    <!-- ================= LOADING ================= -->
+    <section id="screen-loading">
+      <p class="blink">LOADING TAPE…</p>
+    </section>
+
     <!-- ================= MAIN MENU ================= -->
-    <section id="screen-menu" class="screen">
-      <div class="menu-box">
-        <h1 class="title">SHIFT <span>00</span></h1>
+    <section id="screen-menu" class="screen menu hidden">
+      <div class="menu-left">
+        <h1 class="title" data-text="SHIFT 00">SHIFT <span>00</span></h1>
         <p class="tagline">Your shift was never scheduled.</p>
 
-        <label class="field"><span>Name</span><input id="input-name" maxlength="14" placeholder="Worker" autocomplete="off" /></label>
+        <nav class="menu-list">
+          <button class="menu-item" id="btn-solo">Clock in <small>solo</small></button>
+          <button class="menu-item" id="btn-host">Host a shift <small>up to 4 crew</small></button>
+          <div class="menu-item join">
+            <button id="btn-join-open">Join a shift <small>with a code</small></button>
+            <span id="join-input" class="hidden">
+              <input id="input-code" maxlength="5" placeholder="CODE" autocomplete="off" spellcheck="false" />
+              <button id="btn-join">GO ›</button>
+            </span>
+          </div>
+          <button class="menu-item" id="btn-settings">Settings</button>
+        </nav>
+        <p id="menu-status" class="status"></p>
+      </div>
 
-        <div class="menu-buttons">
-          <button id="btn-solo">Solo Shift</button>
-          <button id="btn-host">Host Shift</button>
-          <div class="join-row">
-            <input id="input-code" maxlength="5" placeholder="CODE" autocomplete="off" />
-            <button id="btn-join">Join</button>
+      <!-- Employee badge (your name) -->
+      <div class="badge">
+        <div class="badge-top">NORTHLINE CONTRACTING<span>NIGHT CREW</span></div>
+        <div class="badge-body">
+          <div class="badge-photo">
+            <svg viewBox="0 0 40 48"><circle cx="20" cy="16" r="9" /><path d="M4 48 C4 30 36 30 36 48 Z" /></svg>
+          </div>
+          <div class="badge-fields">
+            <label for="input-name">NAME</label>
+            <input id="input-name" maxlength="14" placeholder="WORKER" autocomplete="off" spellcheck="false" />
+            <label>EMPLOYEE NO.</label>
+            <span id="badge-id">NL-0000</span>
+            <label>SHIFT</label>
+            <span>00 — UNSCHEDULED</span>
           </div>
         </div>
-        <p id="menu-status" class="status"></p>
-
-        <details class="controls">
-          <summary>Controls</summary>
-          <ul>
-            <li><b>WASD</b> move &nbsp; <b>Mouse</b> look</li>
-            <li><b>Shift</b> run (loud) &nbsp; <b>F</b> flashlight</li>
-            <li><b>E</b> interact / hide &nbsp; <b>G</b> drop item</li>
-            <li><b>Esc</b> release mouse</li>
-          </ul>
-        </details>
-        <button id="btn-wipe" class="small">Wipe entity memory</button>
+        <div class="badge-barcode"></div>
       </div>
-      <footer class="brand">lewiscoded</footer>
+
+      <div class="menu-footer">
+        <span>lewiscoded</span>
+        <button id="btn-wipe" class="link">wipe entity memory</button>
+      </div>
     </section>
 
     <!-- ================= LOBBY ================= -->
     <section id="screen-lobby" class="screen hidden">
-      <div class="menu-box">
-        <h2>BREAK ROOM</h2>
-        <p class="code-label">Shift code — give this to your crew</p>
-        <p id="lobby-code" class="code">-----</p>
-        <ul id="lobby-players"></ul>
-        <label class="field"><span>Location</span><select id="lobby-map"></select></label>
-        <p id="lobby-map-desc" class="status"></p>
-        <button id="btn-start">Clock In</button>
-        <p id="lobby-wait" class="status hidden">Waiting for the host to clock in...</p>
-        <button id="btn-leave" class="small">Leave</button>
+      <div class="clipboard roster">
+        <div class="clip"></div>
+        <div class="paper">
+          <h2>CREW ROSTER</h2>
+          <p class="paper-sub">NORTHLINE CONTRACTING — NIGHT SHIFT</p>
+          <div class="code-box">
+            <span>SHIFT CODE</span>
+            <strong id="lobby-code">-----</strong>
+            <button id="btn-copy-code" class="link">copy</button>
+          </div>
+          <table class="roster-table"><tbody id="lobby-players"></tbody></table>
+          <label class="paper-field">LOCATION <select id="lobby-map"></select></label>
+          <p id="lobby-map-desc" class="desc"></p>
+          <button id="btn-start" class="stamp-btn">PUNCH IN</button>
+          <p id="lobby-wait" class="desc hidden">Waiting for the shift lead to punch in…</p>
+          <button id="btn-leave" class="link">leave the break room</button>
+        </div>
       </div>
     </section>
 
     <!-- ================= HUD ================= -->
     <section id="hud" class="hidden">
       <div id="crosshair"></div>
-      <div id="workorder">
-        <h3>WORK ORDER — SHIFT 00</h3>
-        <ul id="task-list"></ul>
+
+      <div id="workorder" class="clipboard small">
+        <div class="clip"></div>
+        <div class="paper">
+          <h3>WORK ORDER</h3>
+          <p class="wo-sub">STN 07 · SHIFT 00 · PRIORITY: URGENT</p>
+          <ul id="task-list"></ul>
+        </div>
       </div>
-      <div id="clock">12:00 AM</div>
-      <div id="prompt" class="hidden"></div>
-      <div id="holdbar" class="hidden"><div id="holdbar-fill"></div></div>
-      <div id="carrying" class="hidden"></div>
-      <div id="bars">
-        <div class="bar"><span>STAMINA</span><div class="track"><div id="bar-stamina"></div></div></div>
-        <div class="bar"><span>BATTERY</span><div class="track"><div id="bar-battery"></div></div></div>
+
+      <div id="watch">
+        <div class="watch-face"><span id="clock">12:00</span><small>AM</small></div>
+        <div class="watch-label">SHIFT 00</div>
       </div>
+
+      <div id="gear">
+        <div id="carrying" class="hidden"></div>
+        <div id="battery"><span class="bat-icon"><i></i><i></i><i></i><i></i></span><span class="lbl">LIGHT</span></div>
+        <div id="stamina"><div id="stamina-fill"></div></div>
+      </div>
+
+      <div id="prompt" class="hidden">
+        <span class="key">
+          <svg viewBox="0 0 36 36"><circle id="hold-ring" cx="18" cy="18" r="15.9" pathLength="100" /></svg>
+          <b id="prompt-key">E</b>
+        </span>
+        <span id="prompt-label"></span>
+      </div>
+
+      <div id="banner" class="hidden"><h2 id="banner-title"></h2><p id="banner-sub"></p></div>
       <div id="spectate" class="hidden"></div>
-      <div id="toasts"></div>
+      <div id="hidden-hint" class="hidden">HIDING — STAY QUIET</div>
+      <div id="subtitles"></div>
     </section>
 
     <!-- ================= PAUSE ================= -->
     <section id="screen-pause" class="screen overlay hidden">
-      <div class="menu-box">
+      <div class="terminal">
         <h2>OFF THE CLOCK</h2>
-        <p class="status">The shift keeps going without you.</p>
-        <button id="btn-resume">Resume</button>
-        <button id="btn-quit" class="small">Leave shift</button>
+        <p class="desc">The shift keeps going without you.</p>
+        <button id="btn-resume" class="menu-item">Resume</button>
+        <button id="btn-pause-settings" class="menu-item">Settings</button>
+        <button id="btn-quit" class="menu-item">Leave shift</button>
       </div>
     </section>
 
-    <!-- ================= END ================= -->
-    <section id="screen-end" class="screen hidden">
-      <div class="menu-box">
-        <h2 id="end-title"></h2>
-        <p id="end-sub" class="status"></p>
-        <h3 class="learned">WHAT IT LEARNED</h3>
-        <ul id="end-recap"></ul>
-        <button id="btn-return">Continue</button>
+    <!-- ================= SETTINGS ================= -->
+    <section id="screen-settings" class="screen overlay hidden">
+      <div class="terminal wide">
+        <h2>SETTINGS</h2>
+        <div id="settings-list"></div>
+        <button id="btn-settings-close" class="menu-item">Done</button>
       </div>
     </section>
+
+    <!-- ================= END: INCIDENT REPORT ================= -->
+    <section id="screen-end" class="screen hidden">
+      <div class="report paper">
+        <div class="report-head">
+          <div>
+            <h2>INCIDENT REPORT</h2>
+            <p class="paper-sub">NORTHLINE CONTRACTING — FOR INTERNAL USE ONLY</p>
+          </div>
+          <span id="rep-no">#00-0000</span>
+        </div>
+        <dl class="report-fields">
+          <dt>LOCATION</dt><dd id="rep-loc"></dd>
+          <dt>SHIFT</dt><dd>00 (NOT ON SCHEDULE)</dd>
+          <dt>DURATION</dt><dd id="rep-time"></dd>
+        </dl>
+        <h3>CREW</h3>
+        <ul id="rep-crew"></ul>
+        <h3 class="learned">WHAT IT LEARNED</h3>
+        <ul id="end-recap"></ul>
+        <div id="end-stamp" class="stamp"></div>
+        <button id="btn-return" class="stamp-btn">CONTINUE</button>
+      </div>
+    </section>
+
+    <!-- ================= CLOCK-IN TRANSITION ================= -->
+    <div id="clockin" class="hidden">
+      <div class="timecard paper">
+        <div class="tc-head">NORTHLINE CONTRACTING<span>EMPLOYEE TIME CARD</span></div>
+        <dl>
+          <dt>NAME</dt><dd id="tc-name"></dd>
+          <dt>NO.</dt><dd id="tc-no"></dd>
+          <dt>LOCATION</dt><dd id="tc-loc"></dd>
+        </dl>
+        <table>
+          <tr><th>DAY</th><th>IN</th><th>OUT</th></tr>
+          <tr><td>MON</td><td>—</td><td>—</td></tr>
+          <tr><td>TUE</td><td>—</td><td>—</td></tr>
+          <tr class="today"><td>???</td><td class="punch">12:00</td><td></td></tr>
+        </table>
+        <div class="tc-shift">SHIFT 00</div>
+      </div>
+      <p class="blink">CLOCKING IN…</p>
+    </div>
 
     <div id="fade"></div>
   </div>

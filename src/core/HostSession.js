@@ -240,8 +240,9 @@ export class HostSession {
   end(result) {
     this.ended = true;
     const recap = this.memory.commit(this.players.size);
-    const survivors = [...this.players.values()].filter((p) => p.clockedOut).map((p) => p.name);
-    this.emit({ type: 'end', result, recap, survivors });
+    const crew = [...this.players.values()].map((p) => ({ name: p.name, color: p.color, status: p.clockedOut ? 'clocked out' : 'missing' }));
+    const survivors = crew.filter((c) => c.status === 'clocked out').map((c) => c.name);
+    this.emit({ type: 'end', result, recap, survivors, crew, time: Math.round(this.time) });
   }
 
   // ---------- snapshot for the network ----------

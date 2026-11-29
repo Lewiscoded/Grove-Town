@@ -60,9 +60,10 @@ export const CONFIG = {
     fogColor: 0x06080c,
     fogNear: 3,
     fogFar: 32,
-    ambient: 0.35,
-    moon: 0.25,
-    flashlightIntensity: 45,
+    ambient: 0.22,
+    moon: 0.22,
+    flashlightIntensity: 110,
+    exposure: 1.25,            // overall scene exposure (before brightness setting)
   },
 };
 
