@@ -3,8 +3,8 @@
 // A ranger station in the woods. The crew must restore power,
 // radio dispatch, then clock out at the van.
 //
-// A map is one object with DATA (spawns, items, tasks, hiding
-// spots, final objective) and three functions:
+// A map is one object with DATA (spawns, work-order pools, items,
+// forgeries, hiding spots, final objective) and three functions:
 //   build(ctx)            -> draws the scenery + colliders
 //   waypoints(collision)  -> points the entity uses to navigate
 //   onTaskComplete(id, api) -> map-specific reactions to tasks
@@ -47,22 +47,62 @@ export default {
   entitySpawn: [-45, -40],
 
   intro: {
-    radio: "Dispatch: Power's out at the ranger station. Get it running and check in before dawn.",
+    radio: "Dispatch: Power's out at the ranger station. Your work order is on the clipboard. Nothing gets added mid-shift.",
   },
 
-  items: [
-    { id: 'fuel', type: 'fuel', label: 'fuel can', pos: [15.8, 0.9, -13.5] },
-    { id: 'fuse', type: 'fuse', label: 'spare fuse', pos: [-25.2, 0.62, 16.4] },
-  ],
+  // ---------- WORK ORDER ----------
+  // Each shift the host deals a random work order from these pools
+  // (see tasks/WorkOrder.js). `always` tasks are on every order;
+  // `optionalCount` extra tasks are picked from `optional`.
+  // The task marked `last` unlocks only when everything else is done.
+  workOrder: {
+    always: ['refuel', 'start_gen', 'fuse', 'radio'],
+    optional: ['weather', 'trailcam', 'firewood', 'logbook', 'breaker', 'bulb'],
+    optionalCount: [2, 3],
+  },
 
+  // Task definitions. `pos` is fixed; `positions` = pick one per shift
+  // ([x, z, where] — `{where}` in the label is replaced).
   // `after` = tasks that must be done first. `requiresItem` = item type to carry.
   // `noise` = how far away the entity hears it when finished.
-  tasks: [
-    { id: 'refuel', label: 'Refuel the generator', pos: [7.6, -2], hold: 3, requiresItem: 'fuel', noise: 6 },
-    { id: 'start_gen', label: 'Start the generator', pos: [7.6, -2], hold: 2, after: ['refuel'], noise: 26, sound: 'generator' },
-    { id: 'fuse', label: 'Replace the blown fuse', pos: [-1, -3.4], hold: 2.5, requiresItem: 'fuse', noise: 4 },
-    { id: 'weather', label: 'Log the weather station reading', pos: [-26, 18], hold: 4, noise: 0 },
-    { id: 'radio', label: 'Radio dispatch', pos: [-4.4, -0.5], hold: 2, after: ['start_gen', 'fuse', 'weather'], noise: 8 },
+  tasks: {
+    refuel: { label: 'Refuel the generator', pos: [7.6, -2], hold: 3, requiresItem: 'fuel', noise: 6 },
+    start_gen: { label: 'Start the generator', pos: [7.6, -2], hold: 2, after: ['refuel'], noise: 26, sound: 'generator' },
+    fuse: { label: 'Replace the blown fuse', pos: [-1, -3.4], hold: 2.5, requiresItem: 'fuse', noise: 4 },
+    radio: { label: 'Radio dispatch', pos: [-4.4, -0.5], hold: 2, last: true, noise: 8 },
+    weather: { label: 'Log the weather station reading', pos: [-26, 18], hold: 4 },
+    trailcam: {
+      label: 'Swap the trail camera card {where}',
+      positions: [[-32, -14, 'on the west ridge'], [24, 22, 'past the hunting blind'], [6, -36, 'up the north trail']],
+      hold: 3,
+    },
+    firewood: { label: 'Restock the wood stove', pos: [-4.3, -2.7], hold: 2, requiresItem: 'firewood', noise: 3 },
+    logbook: { label: 'Sign the station logbook', pos: [-3.0, -1.0], hold: 2 },
+    breaker: { label: 'Reset the breaker on the shed', pos: [16.5, -9.3], hold: 3, noise: 12 },
+    bulb: {
+      label: 'Replace the dead path lamp bulb {where}',
+      positions: [[-1.4, 11.6, 'by the cabin'], [-0.4, 17.6, 'halfway down the path'], [0.9, 23.6, 'near the van']],
+      hold: 2.5,
+      requiresItem: 'bulb',
+    },
+  },
+
+  // Carryable items and the places each one can turn up ([x, y, z]).
+  items: {
+    fuel: { label: 'fuel can', spawns: [[15.8, 0.9, -13.5], [-1.8, 0, 35.6], [4.4, 0.15, 5.7]] },
+    fuse: { label: 'spare fuse', spawns: [[-25.2, 0.62, 16.4], [2.6, 0.52, -3.6], [-10.9, 0, -7.3]] },
+    bulb: { label: 'light bulb', spawns: [[17.5, 0.95, -12.6], [0.7, 1.0, -2.3]] },
+    firewood: { label: 'firewood', spawns: [[-6.4, 0.3, 2.6]] },
+  },
+
+  // Fake jobs the entity writes onto your work order to lure you.
+  forgeries: [
+    { label: 'Check on the crew member at the hunting blind', pos: [10, 13.4] },
+    { label: 'Retrieve the dropped radio by the fallen tree', pos: [-24, -26] },
+    { label: 'Inspect the noise behind the shed', pos: [19.6, -12] },
+    { label: 'Collect the spare keys from the outhouse', pos: [-10, -7.4] },
+    { label: 'Close the gate on the north trail', pos: [-2, -32] },
+    { label: 'Fetch the toolbox from the treeline', pos: [-30, 4] },
   ],
 
   hidingSpots: HIDING_SPOTS,

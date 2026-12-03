@@ -6,10 +6,12 @@
 //
 // Look & feel: a 90s night-shift contractor. VHS overlay on the
 // menu, an employee badge, a crew roster clipboard, a paper work
-// order + wristwatch in game, and an incident report at the end.
+// order + wristwatch in game, a supply locker for gear, and an
+// incident report with your pay stub at the end.
 // =============================================================
 
 import { Settings, SETTING_DEFS } from '../core/Settings.js';
+import { Profile, GEAR } from '../core/Profile.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -48,6 +50,9 @@ export class UI {
     $('btn-join').onclick = () => this.h.onJoin(this.name(), $('input-code').value);
     $('input-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btn-join').click(); });
     $('btn-settings').onclick = () => this.openSettings();
+    $('btn-locker').onclick = () => this.openLocker();
+    $('btn-lobby-locker').onclick = () => this.openLocker();
+    $('btn-locker-close').onclick = () => $('screen-locker').classList.add('hidden');
     $('btn-wipe').onclick = () => {
       if (confirm('Make the entity forget everything it has learned about your crew?')) this.h.onWipe();
     };
@@ -139,6 +144,34 @@ export class UI {
     $('screen-settings').classList.remove('hidden');
   }
 
+  // =============== supply locker ===============
+
+  openLocker() {
+    this.renderLocker();
+    $('screen-locker').classList.remove('hidden');
+  }
+
+  renderLocker() {
+    $('locker-cash').textContent = `$${Profile.cash}`;
+    $('locker-list').innerHTML = Object.entries(GEAR).map(([id, g]) => {
+      const have = g.type === 'perk' ? (Profile.owns(id) ? 'OWNED' : '') : `${Profile.stock(id)}/${g.max}`;
+      const can = Profile.canBuy(id);
+      return `<div class="locker-row">
+        <div class="locker-info"><b>${esc(g.label)}</b>${g.key ? ` <span class="key small">${g.key}</span>` : ''}<p>${esc(g.desc)}</p></div>
+        <span class="locker-have">${have}</span>
+        <button class="locker-buy" data-id="${id}" ${can ? '' : 'disabled'}>$${g.price}</button>
+      </div>`;
+    }).join('');
+    for (const btn of document.querySelectorAll('.locker-buy')) {
+      btn.onclick = () => {
+        if (Profile.buy(btn.dataset.id)) {
+          this.renderLocker();
+          this.h.onGearChanged?.();
+        }
+      };
+    }
+  }
+
   // =============== lobby ===============
 
   showLobby({ code, players, isHost, maps, mapId, localId }) {
@@ -225,7 +258,7 @@ export class UI {
     this.doneTasks.add(id);
   }
 
-  updateHUD({ stamina, battery, flashOn, clock, overtime, carrying, tasks, hidden, spectating }) {
+  updateHUD({ stamina, battery, flashOn, clock, overtime, carrying, tasks, gear, downed, spectating }) {
     // Battery: 4 cells
     const cells = document.querySelectorAll('#battery i');
     cells.forEach((c, i) => c.classList.toggle('on', battery > i * 25 + 3));
@@ -243,14 +276,36 @@ export class UI {
     c.classList.toggle('hidden', !carrying);
     if (carrying) c.innerHTML = `IN HAND <b>${esc(carrying)}</b> <span class="key small">G</span> drop`;
 
-    $('hidden-hint').classList.toggle('hidden', !hidden);
+    // Gear counts (Q flare, R noisemaker)
+    const [flares, noisemakers] = gear;
+    $('gear-flare').classList.toggle('hidden', !flares);
+    $('gear-flare').innerHTML = `<span class="key small">Q</span> FLARE ×${flares}`;
+    $('gear-noise').classList.toggle('hidden', !noisemakers);
+    $('gear-noise').innerHTML = `<span class="key small">R</span> NOISEMAKER ×${noisemakers}`;
+
+    // Dragged / pinned overlay
+    const d = $('downed');
+    d.classList.toggle('hidden', !downed);
+    if (downed) {
+      d.classList.toggle('dragged', downed.state === 'd');
+      if (downed.state === 'd') {
+        $('downed-title').textContent = 'STRUGGLE';
+        $('downed-sub').innerHTML = 'Mash <span class="key small">E</span> to break free';
+        $('downed-fill').style.width = `${downed.struggle * 100}%`;
+      } else {
+        $('downed-title').textContent = 'PINNED';
+        $('downed-sub').innerHTML = `Your crew has <b>0:${String(Math.max(0, downed.bleed)).padStart(2, '0')}</b> to find you · <span class="key small">F</span> signal`;
+        $('downed-fill').style.width = `${(downed.bleed / 45) * 100}%`;
+      }
+    }
 
     const s = $('spectate');
     s.classList.toggle('hidden', !spectating);
     if (spectating) s.textContent = spectating;
 
     const html = tasks.map((t) => {
-      const cls = [t.done ? 'done' : '', t.locked ? 'locked' : '', t.final ? 'final' : '', this.doneTasks.has(t.id) && t.done ? 'just' : ''].join(' ');
+      const cls = [t.done ? 'done' : '', t.locked ? 'locked' : '', t.final ? 'final' : '', this.doneTasks.has(t.id) && t.done ? 'just' : '',
+        t.forged ? `forged f${t.forgeLevel}` : ''].join(' ');
       return `<li class="${cls}"><span class="box">${t.done ? '✓' : ''}</span>${esc(t.label)}</li>`;
     }).join('');
     if (html !== this.lastTasks) {
@@ -286,7 +341,7 @@ export class UI {
 
   // =============== end ===============
 
-  showEnd({ result, recap, crew = [], time = 0 }, map) {
+  showEnd({ result, recap, crew = [], time = 0 }, map, stub = null, balance = 0) {
     this.show('screen-end');
     const escaped = result === 'escaped';
     $('end-stamp').textContent = escaped ? 'SHIFT COMPLETE' : 'CREW MISSING';
@@ -295,6 +350,12 @@ export class UI {
     $('rep-loc').textContent = (map?.name || '').toUpperCase();
     $('rep-time').textContent = `${Math.floor(time / 60)}m ${String(time % 60).padStart(2, '0')}s`;
     $('rep-crew').innerHTML = crew.map((c) => `<li><span class="swatch" style="background:${c.color}"></span>${esc(c.name)} <b class="${c.status === 'missing' ? 'bad' : 'ok'}">${c.status.toUpperCase()}</b></li>`).join('');
+
+    // Pay stub
+    $('rep-pay').innerHTML = stub
+      ? stub.lines.map(([label, v]) => `<li>${esc(label)}<b class="${v < 0 ? 'bad' : ''}">${v < 0 ? '−' : ''}$${Math.abs(v)}</b></li>`).join('')
+        + `<li class="total">TOTAL PAID<b>$${stub.total}</b></li><li class="balance">Balance<b>$${balance}</b></li>`
+      : '';
 
     // Type the "what it learned" lines out one by one
     const list = $('end-recap');

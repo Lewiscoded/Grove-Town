@@ -14,7 +14,7 @@ import { createRng } from '../utils/rng.js';
 import { dist2D } from '../utils/math.js';
 import { makeItemMesh, facingInfo } from '../maps/common/props.js';
 import { clawTexture } from '../render/textures.js';
-import { psxify, isShared } from '../render/materials.js';
+import { psxify, isShared, glow, mat } from '../render/materials.js';
 import { Avatar } from '../player/Avatar.js';
 import { EntityModel } from '../entity/EntityModel.js';
 
@@ -50,13 +50,36 @@ export class World {
     this.nav = new NavGraph(map.waypoints(this.collision), this.collision);
     this.atmosphere = new Atmosphere(this.scene, this.heightAt, { moonDir: MOON_DIR });
 
-    // Items
+    // Items arrive with the work order (setWorkOrder)
     this.itemMeshes = new Map();
-    for (const it of map.items) {
-      const mesh = makeItemMesh(it.type);
-      mesh.position.set(it.pos[0], it.pos[1] + this.heightAt(it.pos[0], it.pos[2]), it.pos[2]);
-      this.scene.add(mesh);
-      this.itemMeshes.set(it.id, mesh);
+    this.order = { tasks: [], items: [] };
+
+    // Gear: a few flares + noisemakers, created up front. Their lights
+    // always exist (dimmed to 0 when unused) so shaders never recompile.
+    this.flarePool = [];
+    for (let i = 0; i < 4; i++) {
+      const g = new THREE.Group();
+      const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.3, 6), glow(0xff3a20));
+      stick.rotation.z = 1.3;
+      stick.position.y = 0.06;
+      const light = new THREE.PointLight(0xff4a2a, 0, 16, 1.4);
+      light.position.y = 0.4;
+      g.add(stick, light);
+      g.visible = false;
+      this.scene.add(g);
+      this.flarePool.push({ group: g, light });
+    }
+    this.noisePool = [];
+    for (let i = 0; i < 4; i++) {
+      const g = new THREE.Group();
+      g.add(new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.1), mat('darkMetal')));
+      const ledMat = glow(0x30ff40, { fog: false });
+      const led = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.04), ledMat);
+      led.position.y = 0.07;
+      g.add(led);
+      g.visible = false;
+      this.scene.add(g);
+      this.noisePool.push({ group: g, ledMat });
     }
 
     this.avatars = new Map();
@@ -99,6 +122,18 @@ export class World {
     }
   }
 
+  // Today's work order (sent by the host at clock-in): creates the item meshes.
+  setWorkOrder(order) {
+    this.order = order;
+    for (const it of order.items) {
+      const mesh = makeItemMesh(it.type);
+      mesh.position.set(it.pos[0], it.pos[1] + this.heightAt(it.pos[0], it.pos[2]), it.pos[2]);
+      this.scene.add(mesh);
+      this.itemMeshes.set(it.id, mesh);
+    }
+    this.applyShadowFlags();
+  }
+
   applySnapshot(snap, localId) {
     this.snap = snap;
 
@@ -134,6 +169,7 @@ export class World {
     for (const [id, av] of this.avatars) av.update(dt, id === this.spectatingId, camera);
     this.entity.update(dt);
     this.updateItems(localId);
+    this.updateGear(time);
     this.mapFx.update(dt, time);
     this.atmosphere.update(dt, time, camera, flashlightOn);
 
@@ -141,6 +177,27 @@ export class World {
     const cp = camera.position;
     this.moon.target.position.set(cp.x, 0, cp.z);
     this.moon.position.copy(this.moon.target.position).addScaledVector(MOON_DIR, 60);
+  }
+
+  // Flares + noisemakers from the snapshot
+  updateGear(time) {
+    const flares = this.snap?.fl || [];
+    this.flarePool.forEach((slot, i) => {
+      const f = flares[i];
+      slot.group.visible = !!f;
+      if (!f) { slot.light.intensity = 0; return; }
+      slot.group.position.set(f.x, this.heightAt(f.x, f.z), f.z);
+      const dying = f.t < 2 ? f.t / 2 : 1;
+      slot.light.intensity = (12 + Math.sin(time * 23) * 2 + Math.random() * 2) * dying;
+    });
+    const noise = this.snap?.nm || [];
+    this.noisePool.forEach((slot, i) => {
+      const n = noise[i];
+      slot.group.visible = !!n;
+      if (!n) return;
+      slot.group.position.set(n.x, this.heightAt(n.x, n.z) + 0.05, n.z);
+      slot.ledMat.color.set(Math.sin(time * 12) > 0 ? 0x30ff40 : 0x0a2a0a);
+    });
   }
 
   updateItems(localId) {
@@ -191,26 +248,37 @@ export class World {
     if (!snap) return [];
     const me = snap.players[localId];
     if (!me) return [];
-    const carryingType = me.cr ? this.map.items.find((i) => i.id === me.cr)?.type : null;
+    const carryingType = me.cr ? this.order.items.find((i) => i.id === me.cr)?.type : null;
     const out = [];
 
-    for (const def of this.map.items) {
+    for (const def of this.order.items) {
       const it = snap.items[def.id];
       if (!it || it.cr) continue;
       if (me.cr) out.push({ id: 'item:' + def.id, x: it.p[0], z: it.p[2], label: 'Hands full — drop with G', disabled: true });
       else out.push({ id: 'item:' + def.id, x: it.p[0], z: it.p[2], label: `Pick up ${def.label}`, hold: 0, action: { kind: 'pickup', id: def.id } });
     }
 
-    for (const def of this.map.tasks) {
+    for (const def of this.order.tasks) {
       if (snap.tasks[def.id]) continue;
       if (!(def.after || []).every((id) => snap.tasks[id])) continue;
       const base = { id: 'task:' + def.id, x: def.pos[0], z: def.pos[1] };
       if (def.requiresItem && carryingType !== def.requiresItem) {
-        const need = this.map.items.find((i) => i.type === def.requiresItem)?.label || def.requiresItem;
+        const need = this.order.items.find((i) => i.type === def.requiresItem)?.label || def.requiresItem;
         out.push({ ...base, label: `${def.label} — needs ${need}`, disabled: true });
       } else {
         out.push({ ...base, label: def.label, hold: def.hold, action: { kind: 'task', id: def.id } });
       }
+    }
+
+    // Forged tasks look like any other job...
+    for (const f of snap.fg || []) {
+      out.push({ id: f.id, x: f.x, z: f.z, label: f.label, hold: 3, action: { kind: 'task', id: f.id } });
+    }
+
+    // Pinned teammates
+    for (const [id, p] of Object.entries(snap.players)) {
+      if (id === localId || p.dn !== 'p') continue;
+      out.push({ id: 'rescue:' + id, x: p.p[0], z: p.p[2], label: `Free ${p.n}`, hold: CONFIG.downed.rescueHold, action: { kind: 'rescue', id } });
     }
 
     const occupied = new Set(Object.values(snap.players).map((p) => p.h).filter(Boolean));

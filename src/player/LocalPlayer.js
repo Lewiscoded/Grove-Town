@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config.js';
 import { Settings } from '../core/Settings.js';
+import { Profile } from '../core/Profile.js';
 import { clamp } from '../utils/math.js';
 
 const P = CONFIG.player;
@@ -22,7 +23,11 @@ export class LocalPlayer {
     this.yaw = spawn[2] || 0;
     this.pitch = 0;
 
-    this.stamina = P.staminaMax;
+    // Supply locker perks
+    this.staminaMax = P.staminaMax * (Profile.owns('boots') ? 1.25 : 1);
+    this.drainRate = P.flashlightDrain * (Profile.owns('battery') ? 0.65 : 1);
+
+    this.stamina = this.staminaMax;
     this.exhausted = false;
     this.battery = 100;
     this.flashOn = false;
@@ -82,23 +87,14 @@ export class LocalPlayer {
     this.pitch = clamp(this.pitch, -maxPitch, maxPitch);
 
     // ---- flashlight ----
-    if (input.wasPressed('KeyF') && !this.hiddenSpot) {
-      this.flashOn = !this.flashOn && this.battery > 2;
-    }
-    if (this.flashOn) {
-      this.battery -= P.flashlightDrain * dt;
-      if (this.battery <= 0) { this.battery = 0; this.flashOn = false; }
-    } else {
-      this.battery = Math.min(100, this.battery + P.flashlightRecharge * dt);
-    }
-    const flicker = this.battery < 15 && Math.random() < 0.08;
-    this.setLight(this.flashOn && !flicker);
+    if (input.wasPressed('KeyF') && !this.hiddenSpot) this.toggleLight();
+    this.updateBattery(dt);
 
     // ---- hiding: no movement, limited look ----
     if (this.hiddenSpot) {
       this.sprinting = false;
       this.moving = false;
-      this.stamina = Math.min(P.staminaMax, this.stamina + P.staminaRegen * dt);
+      this.stamina = Math.min(this.staminaMax, this.stamina + P.staminaRegen * dt);
       this.applyCamera();
       return;
     }
@@ -114,7 +110,7 @@ export class LocalPlayer {
       this.stamina -= P.staminaDrain * dt;
       if (this.stamina <= 0) { this.stamina = 0; this.exhausted = true; }
     } else {
-      this.stamina = Math.min(P.staminaMax, this.stamina + P.staminaRegen * dt);
+      this.stamina = Math.min(this.staminaMax, this.stamina + P.staminaRegen * dt);
       if (this.exhausted && this.stamina >= P.staminaMinToSprint) this.exhausted = false;
     }
 
@@ -139,6 +135,37 @@ export class LocalPlayer {
     }
 
     this.applyCamera();
+  }
+
+  toggleLight() {
+    this.flashOn = !this.flashOn && this.battery > 2;
+  }
+
+  updateBattery(dt) {
+    if (this.flashOn) {
+      this.battery -= this.drainRate * dt;
+      if (this.battery <= 0) { this.battery = 0; this.flashOn = false; }
+    } else {
+      this.battery = Math.min(100, this.battery + P.flashlightRecharge * dt);
+    }
+    const flicker = this.battery < 15 && Math.random() < 0.08;
+    this.setLight(this.flashOn && !flicker);
+  }
+
+  // Caught: the host moves you. You lie on the ground and can only look
+  // around. When pinned you can use your flashlight to signal your crew.
+  updateDowned(dt, input, look, x, z, pinned) {
+    const sens = P.mouseSensitivity * (Settings.get('sensitivity') || 1);
+    this.pos = { x, z };
+    this.moving = this.sprinting = false;
+    this.yaw -= look.dx * sens;
+    this.pitch = clamp(this.pitch - look.dy * sens, -0.4, 1.2);
+    if (!pinned) this.flashOn = false;
+    else if (input.wasPressed('KeyF')) this.toggleLight();
+    this.updateBattery(dt);
+    this.stamina = Math.min(this.staminaMax, this.stamina + P.staminaRegen * dt);
+    this.camera.position.set(x, this.heightAt(x, z) + 0.35, z);
+    this.camera.rotation.set(this.pitch, this.yaw, 0.35);
   }
 
   applyCamera() {

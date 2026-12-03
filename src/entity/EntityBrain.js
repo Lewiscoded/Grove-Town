@@ -10,6 +10,11 @@
 //                  (favourite hiding spots get checked first)
 //   stunned     -> held a flashlight on it too long
 //   retreat     -> backs off after a stun or a catch
+//   drag        -> hauling a caught player off to pin them in the woods
+//
+// It also gets more dangerous as the crew finishes tasks
+// (session.threat 0-3), won't step into flare light, and can
+// ambush anyone who follows one of its forged tasks.
 // =============================================================
 
 import { CONFIG } from '../config.js';
@@ -71,11 +76,16 @@ export class EntityBrain {
   }
 
   speed(base) {
-    return base * (this.overtime ? E.overtimeMultiplier : 1);
+    return base * (this.overtime ? E.overtimeMultiplier : 1) * (1 + E.threatSpeedBonus * (this.session.threat || 0));
   }
 
+  // Players it can hunt (not caught, not clocked out)
   activePlayers() {
-    return [...this.session.players.values()].filter((p) => p.alive && !p.clockedOut);
+    return [...this.session.players.values()].filter((p) => p.alive && !p.clockedOut && !p.downed);
+  }
+
+  inFlare(x, z) {
+    return this.session.flares.some((f) => dist2D(f.x, f.z, x, z) < CONFIG.gear.flareRadius);
   }
 
   // Distance from a player to the nearest other player (how alone they are).
@@ -129,6 +139,11 @@ export class EntityBrain {
       this.pos.x += mx * step;
       this.pos.z += mz * step;
       this.collision.resolve(this.pos, E.radius);
+      // It refuses to step into flare light
+      for (const f of this.session.flares) {
+        const fx = this.pos.x - f.x, fz = this.pos.z - f.z, fd = Math.hypot(fx, fz), R = CONFIG.gear.flareRadius;
+        if (fd < R && fd > 0.01) { this.pos.x = f.x + (fx / fd) * R; this.pos.z = f.z + (fz / fd) * R; }
+      }
       const progress = ((this.pos.x - before.x) * dx + (this.pos.z - before.z) * dz) / d;
       if (progress < step * 0.3 && !(this.sidestep > 0)) {
         this.sidestep = 0.5;
@@ -152,6 +167,11 @@ export class EntityBrain {
     }
     if (this.state === 'stunned') {
       if (this.stateTime >= this.stunDuration) this.startRetreat();
+      return;
+    }
+    if (this.state === 'drag') {
+      this.checkFlashlights(dt); // the crew can stun it to make it drop you
+      if (this.state === 'drag') this.doDrag(dt);
       return;
     }
 
@@ -202,7 +222,7 @@ export class EntityBrain {
       if (p.hiddenIn) continue;
       const dx = p.x - this.pos.x, dz = p.z - this.pos.z;
       const d = Math.hypot(dx, dz);
-      const range = E.sightRange + (p.flash ? E.flashlightSightBonus : 0) + (this.overtime ? 6 : 0);
+      const range = E.sightRange + (p.flash ? E.flashlightSightBonus : 0) + (this.overtime ? 6 : 0) + E.threatSightBonus * (this.session.threat || 0);
       if (d > range) continue;
 
       const dot = d > 0.01 ? (dx * fwdX + dz * fwdZ) / d : 1;
@@ -234,14 +254,101 @@ export class EntityBrain {
 
   checkCatch() {
     for (const p of this.activePlayers()) {
-      if (p.hiddenIn) continue;
+      if (p.hiddenIn || this.inFlare(p.x, p.z)) continue;
       if (dist2D(p.x, p.z, this.pos.x, this.pos.z) < E.catchRange) {
-        this.session.catchPlayer(p.id, null);
-        this.startRetreat();
+        this.grab(p.id, null);
         return true;
       }
     }
     return false;
+  }
+
+  // Caught someone: they're downed and it starts dragging them away.
+  grab(playerId, spotId) {
+    const p = this.session.players.get(playerId);
+    if (!p) return;
+    this.session.catchPlayer(playerId, spotId);
+    if (p.downed === 'dragged') this.startDrag(p);
+    else this.startRetreat();
+  }
+
+  // ---------- dragging ----------
+
+  startDrag(p) {
+    // Lair: somewhere 16-45m away, as far from the rest of the crew as possible
+    const others = this.activePlayers();
+    let best = null, bestScore = -Infinity;
+    for (let i = 0; i < 20; i++) {
+      const n = this.nav.randomNode();
+      const d = dist2D(n.x, n.z, this.pos.x, this.pos.z);
+      if (d < 16 || d > 45) continue;
+      const away = others.length ? Math.min(...others.map((o) => dist2D(o.x, o.z, n.x, n.z))) : 30;
+      const score = away - Math.abs(d - 25) * 0.3;
+      if (score > bestScore) { bestScore = score; best = n; }
+    }
+    if (!best) best = this.nav.randomNode();
+    this.setState('drag');
+    this.dragId = p.id;
+    this.goal = { x: best.x, z: best.z };
+  }
+
+  doDrag(dt) {
+    const p = this.session.players.get(this.dragId);
+    if (!p || p.downed !== 'dragged') { this.dragId = null; this.startRetreat(); return; }
+    const arrived = this.moveTo(this.goal, this.speed(E.dragSpeed), dt);
+
+    // The victim trails behind it
+    p.x = this.pos.x + Math.sin(this.yaw) * 0.9;
+    p.z = this.pos.z + Math.cos(this.yaw) * 0.9;
+    this.collision.resolve(p, 0.3);
+
+    if (arrived || this.stateTime > 25) {
+      this.session.pinPlayer(p.id);
+      this.dragId = null;
+      // Learned: the crew comes back for each other — so it waits nearby
+      if (this.memory.data.rescues >= 1) this.guard = { x: this.pos.x, z: this.pos.z, until: this.session.time + 25 };
+      this.startRetreat();
+    }
+  }
+
+  // Someone broke free (struggling, or the crew stunned it).
+  releaseDrag(stunSec) {
+    this.dragId = null;
+    this.stunDuration = stunSec;
+    this.setState('stunned');
+  }
+
+  // ---------- forged-task ambush ----------
+
+  // Appear 9-20m from the player, out of their sight (behind them if
+  // possible), already hunting them.
+  ambush(p) {
+    if (['dormant', 'drag', 'stunned'].includes(this.state)) return false;
+    const fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw);
+    let best = null, bestScore = -Infinity;
+    for (const n of this.nav.nodes) {
+      const d = dist2D(n.x, n.z, p.x, p.z);
+      if (d < 9 || d > 20) continue;
+      const hidden = this.collision.segmentBlocked(p.x, p.z, n.x, n.z, { includeCircles: true });
+      const behind = -((n.x - p.x) * fx + (n.z - p.z) * fz) / d;
+      const score = (hidden ? 2 : 0) + behind + Math.random() * 0.3;
+      if (score > bestScore) { bestScore = score; best = n; }
+    }
+    if (!best) return false;
+    this.pos = { x: best.x, z: best.z };
+    this.setState('chase');
+    this.targetId = p.id;
+    this.lastSeen = { x: p.x, z: p.z };
+    this.lastSeenAt = this.session.time;
+    this.lostTime = 0;
+    this.yaw = yawFromDir(p.x - best.x, p.z - best.z);
+    return true;
+  }
+
+  // A flare was lit: if it's close, it backs off.
+  onFlare(x, z) {
+    if (['dormant', 'drag', 'stunned'].includes(this.state)) return;
+    if (dist2D(x, z, this.pos.x, this.pos.z) < CONFIG.gear.flareRadius + 3) this.startRetreat();
   }
 
   // Shining a flashlight straight at it builds up "burn" until it is stunned.
@@ -262,8 +369,9 @@ export class EntityBrain {
 
     this.burn = lit ? this.burn + dt : Math.max(0, this.burn - dt * 0.5);
     const needed = E.flashBurnSec + this.memory.flashTolerance + this.stunsThisShift * 0.4;
-    if (this.burn >= needed && ['wander', 'investigate', 'chase', 'search'].includes(this.state)) {
+    if (this.burn >= needed && ['wander', 'investigate', 'chase', 'search', 'drag'].includes(this.state)) {
       this.burn = 0;
+      if (this.state === 'drag') this.session.freeDragged('crew'); // drops whoever it was dragging
       this.stunsThisShift++;
       this.memory.recordStun();
       this.stunDuration = Math.max(0.8, E.stunBaseSec - this.memory.flashTolerance * 0.5 - (this.stunsThisShift - 1) * 0.3);
@@ -277,6 +385,11 @@ export class EntityBrain {
   pickWanderGoal() {
     const players = this.activePlayers();
     const r = Math.random();
+
+    // Guarding a pinned player for a while (learned from past rescues)
+    if (this.guard && this.session.time < this.guard.until) {
+      return this.nodeNear(this.guard.x + (Math.random() - 0.5) * 16, this.guard.z + (Math.random() - 0.5) * 16);
+    }
 
     if (this.overtime && players.length) {
       // Overtime: it always knows roughly where the closest person is,
@@ -353,7 +466,7 @@ export class EntityBrain {
 
   doChase(dt, seenThisFrame) {
     const target = this.session.players.get(this.targetId);
-    if (!target || !target.alive || target.clockedOut) {
+    if (!target || !target.alive || target.clockedOut || target.downed) {
       this.startSearch(this.lastSeen);
       return;
     }
@@ -417,10 +530,7 @@ export class EntityBrain {
       const occupant = this.session.hideOccupant.get(spot.id);
       this.checkTimer = 0;
       this.searchQueue.shift();
-      if (occupant) {
-        this.session.catchPlayer(occupant, spot.id);
-        this.startRetreat();
-      }
+      if (occupant) this.grab(occupant, spot.id);
     }
   }
 

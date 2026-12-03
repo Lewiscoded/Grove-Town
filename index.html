@@ -50,6 +50,7 @@
               <button id="btn-join">GO ›</button>
             </span>
           </div>
+          <button class="menu-item" id="btn-locker">Supply locker <small>gear</small></button>
           <button class="menu-item" id="btn-settings">Settings</button>
         </nav>
         <p id="menu-status" class="status"></p>
@@ -95,6 +96,7 @@
           <table class="roster-table"><tbody id="lobby-players"></tbody></table>
           <label class="paper-field">LOCATION <select id="lobby-map"></select></label>
           <p id="lobby-map-desc" class="desc"></p>
+          <button id="btn-lobby-locker" class="link">open the supply locker</button>
           <button id="btn-start" class="stamp-btn">PUNCH IN</button>
           <p id="lobby-wait" class="desc hidden">Waiting for the shift lead to punch in…</p>
           <button id="btn-leave" class="link">leave the break room</button>
@@ -122,6 +124,7 @@
 
       <div id="gear">
         <div id="carrying" class="hidden"></div>
+        <div id="gear-items"><span id="gear-flare" class="hidden"></span><span id="gear-noise" class="hidden"></span></div>
         <div id="battery"><span class="bat-icon"><i></i><i></i><i></i><i></i></span><span class="lbl">LIGHT</span></div>
         <div id="stamina"><div id="stamina-fill"></div></div>
       </div>
@@ -136,7 +139,11 @@
 
       <div id="banner" class="hidden"><h2 id="banner-title"></h2><p id="banner-sub"></p></div>
       <div id="spectate" class="hidden"></div>
-      <div id="hidden-hint" class="hidden">HIDING — STAY QUIET</div>
+      <div id="downed" class="hidden">
+        <h2 id="downed-title">STRUGGLE</h2>
+        <p id="downed-sub"></p>
+        <div class="downed-bar"><div id="downed-fill"></div></div>
+      </div>
       <div id="subtitles"></div>
     </section>
 
@@ -160,6 +167,16 @@
       </div>
     </section>
 
+    <!-- ================= SUPPLY LOCKER ================= -->
+    <section id="screen-locker" class="screen overlay hidden">
+      <div class="terminal wide">
+        <h2>SUPPLY LOCKER</h2>
+        <p class="desc">NORTHLINE CONTRACTING — gear is deducted from your pay. Balance: <b id="locker-cash">$0</b></p>
+        <div id="locker-list"></div>
+        <button id="btn-locker-close" class="menu-item">Close</button>
+      </div>
+    </section>
+
     <!-- ================= END: INCIDENT REPORT ================= -->
     <section id="screen-end" class="screen hidden">
       <div class="report paper">
@@ -177,6 +194,8 @@
         </dl>
         <h3>CREW</h3>
         <ul id="rep-crew"></ul>
+        <h3>PAY STUB</h3>
+        <ul id="rep-pay"></ul>
         <h3 class="learned">WHAT IT LEARNED</h3>
         <ul id="end-recap"></ul>
         <div id="end-stamp" class="stamp"></div>

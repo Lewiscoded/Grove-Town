@@ -20,6 +20,7 @@ import {
 // Flat areas (no hills) around buildings: [x, z, radius]
 const CLEARINGS = [
   [0, 0, 10], [7.6, -2, 3], [16, -12, 6], [-10, -9, 3.5], [-26, 17, 6], [10, 15, 3], [0, 30, 6],
+  [-32, -14, 2.5], [24, 22, 2.5], [6, -36, 2.5], // trail cameras
 ];
 // Dirt road + foot trails (flattened, drawn as dirt)
 const ROADS = [
@@ -45,11 +46,13 @@ export function buildCabinMap(ctx, map) {
   const anemometer = buildWeatherStation(ctx);
   for (const spot of map.hidingSpots) buildHideBox(ctx, spot, spot.id === 'locker' ? mat('darkMetal') : mat('darkWood'), { roof: spot.id === 'outhouse' || spot.id === 'blind' });
   buildVan(ctx, 0, 32, 0);
+  buildTaskProps(ctx);
   buildForest(ctx, terrain);
 
   // ---- effects the game can trigger ----
   let powered = false;
   let flickerT = 3;
+  let stormT = 0; // heavy flickering (when it escalates)
   return {
     heightAt: terrain.heightAt,
     setPower(on) {
@@ -60,9 +63,19 @@ export function buildCabinMap(ctx, map) {
       }
       for (const w of windows) w.color.set(on ? 0xc8964a : 0x0a0e12);
     },
+    // The lights stutter for a few seconds
+    flicker(seconds) {
+      stormT = Math.max(stormT, seconds);
+    },
     update(dt) {
       anemometer.rotation.y += dt * 1.6;
       if (!powered) return;
+      if (stormT > 0) {
+        stormT -= dt;
+        for (const l of lamps) l.light.intensity = Math.random() < 0.5 ? 0 : l.intensity * Math.random();
+        if (stormT <= 0) for (const l of lamps) l.light.intensity = l.intensity;
+        return;
+      }
       // Bulbs flicker now and then
       flickerT -= dt;
       if (flickerT <= 0) {
@@ -296,6 +309,41 @@ function buildWeatherStation(ctx) {
 
   buildCrate(ctx, -25.2, 16.4, 0.6, 0.1);
   buildFence(ctx, [[-29, 14], [-29.5, 19], [-27, 21.5]]);
+}
+
+// =========================================================
+// Props for work-order tasks that move around between shifts
+// =========================================================
+function buildTaskProps(ctx) {
+  // Trail cameras strapped to posts (one is on each work order that has the task)
+  for (const [x, z, yaw] of [[-32, -14, 1.2], [24, 22, -2.4], [6, -36, 0.2]]) {
+    group(ctx, x, z, yaw, (g) => {
+      const post = cyl(0.12, 0.14, 2.2, mat('bark'), 6);
+      post.position.y = 1.1;
+      const cam = box(0.22, 0.3, 0.14, lambert(0x3a4a2e));
+      cam.position.set(0, 1.3, -0.15);
+      const lens = box(0.07, 0.07, 0.02, glow(0x101010));
+      lens.position.set(0, 1.36, -0.23);
+      const led = box(0.025, 0.025, 0.02, glow(0x6a0a0a, { fog: false }));
+      led.position.set(0.07, 1.42, -0.23);
+      g.add(post, cam, lens, led);
+    });
+    ctx.collision.addCircle(x, z, 0.2);
+  }
+
+  // Breaker box on the outside of the shed (south wall)
+  group(ctx, 16.5, -9.86, 0, (g) => {
+    const boxMesh = box(0.5, 0.6, 0.16, mat('darkMetal'));
+    boxMesh.position.y = 1.4;
+    const handle = box(0.06, 0.18, 0.06, mat('rust'));
+    handle.position.set(0.12, 1.4, 0.1);
+    const sign = box(0.3, 0.08, 0.01, glow(0xc8a038));
+    sign.position.set(0, 1.78, 0.09);
+    g.add(boxMesh, handle, sign);
+  });
+
+  // Station logbook on the table
+  place(ctx, box(0.3, 0.05, 0.22, lambert(0x2a3a5a)), -2.75, 0.84, -1.45, -0.2);
 }
 
 // =========================================================

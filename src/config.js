@@ -51,6 +51,44 @@ export const CONFIG = {
     flashBurnSec: 1.0,        // seconds of direct light needed to stun it
     flashRange: 11,
     flashAimDot: 0.93,
+    dragSpeed: 2.4,           // while hauling a caught player away
+    threatSpeedBonus: 0.07,   // +7% speed per escalation level (0-3)
+    threatSightBonus: 2,      // +2m sight per escalation level
+  },
+
+  // Getting caught: dragged off, then pinned somewhere in the woods
+  downed: {
+    bleedSec: 45,             // pinned players are lost after this long
+    struggleBase: 16,         // E presses to break free the first time...
+    struggleStep: 8,          // ...and this many more each time you're caught again
+    struggleDecay: 0.1,      // the meter drains this much per second if you stop
+    rescueHold: 3.5,          // seconds a teammate holds E to free you
+    freedStunSec: 2.5,        // it reels this long when someone breaks free
+  },
+
+  // Fake jobs the entity writes on the work order
+  forgery: {
+    firstDelay: [50, 110],    // seconds after it wakes
+    interval: [90, 150],      // between forgeries (shorter at higher threat)
+    expireSec: 100,           // ignored forgeries vanish after this long
+    springRadius: 4,          // walking this close springs the trap
+  },
+
+  // Supply locker gear used during a shift
+  gear: {
+    flareRadius: 6,           // it won't step inside this
+    flareSec: 15,
+    noiseSec: 8,
+    noiseRadius: 35,          // how far away it hears a noisemaker
+    throwDist: 12,
+  },
+
+  // Pay stub (per player)
+  pay: {
+    perTask: 35,              // every crew member earns this for each finished task
+    clockOut: 100,
+    rescue: 50,               // for freeing a teammate
+    missingCut: 0.5,          // missing workers keep half their task pay
   },
 
   render: {

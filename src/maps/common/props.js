@@ -194,6 +194,16 @@ export function makeItemMesh(type) {
     g.add(at(cyl(0.045, 0.045, 0.16, glass, 8), 0, 0.06, 0, 0, 0, Math.PI / 2));
     g.add(at(cyl(0.055, 0.055, 0.04, mat('metal'), 8), -0.09, 0.06, 0, 0, 0, Math.PI / 2));
     g.add(at(cyl(0.055, 0.055, 0.04, mat('metal'), 8), 0.09, 0.06, 0, 0, 0, Math.PI / 2));
+  } else if (type === 'bulb') {
+    g.add(at(new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), glow(0xf0e8c8)), 0, 0.1, 0));
+    g.add(at(cyl(0.03, 0.03, 0.06, mat('metal'), 8), 0, 0.03, 0));
+  } else if (type === 'firewood') {
+    for (let i = 0; i < 3; i++) {
+      const log = cyl(0.06, 0.06, 0.45, mat('bark'), 6);
+      log.rotation.z = Math.PI / 2;
+      log.position.set(0, 0.06 + (i === 2 ? 0.1 : 0), (i === 2 ? 0 : i - 0.5) * 0.12);
+      g.add(log);
+    }
   } else {
     g.add(box(0.25, 0.25, 0.25, mat('metal')));
   }

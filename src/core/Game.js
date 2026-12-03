@@ -4,15 +4,16 @@
 //   menu -> lobby -> playing -> ended -> lobby ...
 //
 // NETWORK MESSAGES (all plain objects with a `type`):
-//   client -> host : hello {name} | state {s} | interact {a}
+//   client -> host : hello {name, gear} | loadout {gear} | state {s} | interact {a}
 //   host -> client : welcome {id, code} | lobby {players, mapId}
-//                    reject {reason} | start {mapId, players, marks, shiftsSeen}
+//                    reject {reason} | start {mapId, players, order, marks, shiftsSeen, forgeLevel}
 //                    snap {s} | event {e}
 // =============================================================
 
 import * as THREE from 'three';
 import { CONFIG, PLAYER_COLORS } from '../config.js';
 import { Settings } from './Settings.js';
+import { Profile } from './Profile.js';
 import { PSXRenderer } from '../render/Renderer.js';
 import { Input } from './Input.js';
 import { HostSession } from './HostSession.js';
@@ -53,6 +54,7 @@ export class Game {
       onResume: () => this.input.requestLock(),
       onReturn: () => this.returnToLobby(),
       onFirstClick: () => this.wakeAudio(),
+      onGearChanged: () => this.sendLoadout(),
       onWipe: () => {
         EntityMemory.wipeAll();
         this.ui.status('It has forgotten your crew... for now.');
@@ -113,7 +115,7 @@ export class Game {
     this.wakeAudio();
     this.net.startOffline();
     this.localId = 'host';
-    this.lobby = [{ id: 'host', name, color: PLAYER_COLORS[0] }];
+    this.lobby = [{ id: 'host', name, color: PLAYER_COLORS[0], gear: Profile.loadout() }];
     this.startShift();
   }
 
@@ -123,7 +125,7 @@ export class Game {
     try {
       this.code = await this.net.host();
       this.localId = 'host';
-      this.lobby = [{ id: 'host', name, color: PLAYER_COLORS[0] }];
+      this.lobby = [{ id: 'host', name, color: PLAYER_COLORS[0], gear: Profile.loadout() }];
       this.mode = 'lobby';
       this.showLobby();
     } catch (err) {
@@ -138,7 +140,7 @@ export class Game {
     try {
       await this.net.join(code);
       this.code = code.trim().toUpperCase();
-      this.net.send({ type: 'hello', name });
+      this.net.send({ type: 'hello', name, gear: Profile.loadout() });
     } catch (err) {
       this.ui.status(err.message);
     }
@@ -157,6 +159,17 @@ export class Game {
     if (!this.net.isHost) return;
     this.mapId = id;
     this.broadcastLobby();
+  }
+
+  // Bought something in the supply locker: tell the host what you're bringing.
+  sendLoadout() {
+    if (this.mode !== 'lobby') return;
+    if (this.net.isHost) {
+      const me = this.lobby.find((p) => p.id === this.localId);
+      if (me) me.gear = Profile.loadout();
+    } else {
+      this.net.send({ type: 'loadout', gear: Profile.loadout() });
+    }
   }
 
   nextColor() {
@@ -226,9 +239,14 @@ export class Game {
         }
         if (this.lobby.some((p) => p.id === from)) return;
         const name = String(msg.name || 'Worker').slice(0, 14);
-        this.lobby.push({ id: from, name, color: this.nextColor() });
+        this.lobby.push({ id: from, name, color: this.nextColor(), gear: cleanGear(msg.gear) });
         this.net.sendTo(from, { type: 'welcome', id: from, code: this.code });
         this.broadcastLobby();
+        break;
+      }
+      case 'loadout': {
+        const p = this.lobby.find((l) => l.id === from);
+        if (p && this.mode === 'lobby') p.gear = cleanGear(msg.gear);
         break;
       }
       case 'state':
@@ -319,7 +337,11 @@ export class Game {
       this.snap = this.session.snapshot();
       this.world.applySnapshot(this.snap, this.localId);
     }
+    this.order = msg.order;
+    this.world.setWorkOrder(msg.order);
     this.world.addMarks(msg.marks || []);
+    this.forgeLevel = msg.forgeLevel || 0;
+    this.paid = false;
 
     this.interact = { targetId: null, progress: 0, cooldown: 0 };
     this.prevHidden = null;
@@ -340,7 +362,7 @@ export class Game {
     const later = this.laterFn();
     later(2600, () => this.ui.banner('SHIFT 00', `${map.name.toUpperCase()} — 12:00 AM`));
     later(3800, () => { this.audio.radio(); this.ui.toast(map.intro.radio.replace(/^Dispatch:\s*/, ''), 'radio', 'DISPATCH'); });
-    later(7500, () => this.ui.toast('WASD move · SHIFT run · F flashlight · E interact · G drop', 'hint'));
+    later(7500, () => this.ui.toast('WASD move · SHIFT run · F flashlight · E interact · G drop · Q flare · R noisemaker', 'hint'));
     if (msg.shiftsSeen > 0) later(12000, () => this.ui.toast('...you came back.', 'whisper', '???'));
   }
 
@@ -391,7 +413,7 @@ export class Game {
         this.ui.taskDone(e.id);
         if (e.sound === 'generator') {
           this.audio.generator(true);
-          this.generatorPos = this.map.tasks.find((t) => t.id === e.id)?.pos || null;
+          this.generatorPos = this.order.tasks.find((t) => t.id === e.id)?.pos || null;
         }
         break;
       case 'final':
@@ -410,23 +432,54 @@ export class Game {
         break;
       case 'caught':
         if (e.id === this.localId) {
-          this.scareTimer = 1.3;
+          this.scareTimer = 1.0;
           this.audio.scream();
-          later(1500, () => this.ui.toast('You were taken. Click to watch your crew.', 'whisper'));
+          later(1100, () => this.ui.toast('It has you. Mash E to struggle!', 'whisper'));
         } else {
           this.audio.distantScream();
-          this.ui.toast(`${e.name} was taken.`, 'whisper');
+          this.ui.toast(`${e.name} was grabbed! Blind it with your flashlights!`, 'whisper');
         }
         break;
-      case 'end':
+      case 'freed':
+        this.audio.blip();
+        if (e.id === this.localId) this.ui.toast(e.by === 'self' ? 'You tore free. RUN.' : e.by === 'crew' ? 'It dropped you. RUN.' : `${e.by} got you out.`, 'task');
+        else this.ui.toast(e.by === 'self' ? `${e.name} broke free.` : e.by === 'crew' ? `It dropped ${e.name}.` : `${e.by} freed ${e.name}.`, 'task');
+        break;
+      case 'pinned':
+        if (e.id === this.localId) this.ui.toast('It left you out here. Signal your crew with your flashlight (F).', 'whisper');
+        else this.ui.toast(`${e.name} was dragged into the woods. Find them before it's too late.`, 'whisper');
+        break;
+      case 'lost':
+        this.audio.distantScream();
+        this.ui.toast(e.id === this.localId ? 'Nobody came.' : `${e.name} is gone.`, 'whisper');
+        break;
+      case 'escalate':
+        this.audio.distantScream();
+        this.world.mapFx.flicker?.(1.5 + e.level);
+        this.ui.toast(['', 'Something out there is getting closer.', "It isn't wandering anymore.", 'It knows the job is nearly done.'][e.level] || '', 'whisper');
+        break;
+      case 'forgery':
+        if (!e.sprung) break; // ignored ones just vanish from the clipboard
+        if (e.victim === this.localId) { this.audio.stinger(); this.ui.toast("That wasn't on the order.", 'whisper', '???'); }
+        else this.ui.toast(`${e.by} went somewhere they shouldn't have.`, 'whisper');
+        break;
+      case 'gearUsed':
+        if (e.item === 'flare') this.audio.flare();
+        else this.audio.throwSound();
+        break;
+      case 'end': {
         this.mode = 'ended';
+        // Bank your pay (once)
+        const stub = e.pay?.[this.localId];
+        if (stub && !this.paid) { Profile.addPay(stub.total); this.paid = true; }
         later(this.scareTimer > 0 ? 2200 : 1200, () => {
           this.input.enabled = false;
           this.input.exitLock();
           this.ui.setPaused(false);
-          this.ui.showEnd(e, this.map);
+          this.ui.showEnd(e, this.map, stub, Profile.cash);
         });
         break;
+      }
     }
   }
 
@@ -466,12 +519,24 @@ export class Game {
 
     // ---- you ----
     let look = { dx: 0, dy: 0 };
-    if (this.mode === 'playing' && alive) {
+    const downed = me?.dn || 0; // 'd' dragged, 'p' pinned
+    if (this.mode === 'playing' && alive && this.scareTimer > 0) {
+      this.input.consumeMouse(); // frozen during the jump scare
+    } else if (this.mode === 'playing' && alive) {
       const raw = this.input.consumeMouse();
       const active = this.input.locked;
       if (active) look = raw;
-      this.local.update(dt, active ? this.input : NO_INPUT, look, this.world.collision);
-      this.updateInteraction(dt, me);
+      const input = active ? this.input : NO_INPUT;
+      if (downed) {
+        this.local.updateDowned(dt, input, look, me.p[0], me.p[2], downed === 'p');
+        if (downed === 'd' && input.wasPressed('KeyE')) this.sendInteract({ kind: 'struggle' });
+        this.ui.prompt(null);
+        this.ui.hold(0);
+      } else {
+        this.local.update(dt, input, look, this.world.collision);
+        this.updateInteraction(dt, me);
+        this.updateGearKeys(input, me);
+      }
       this.world.spectatingId = null;
     } else {
       this.local.setLight(false);
@@ -503,7 +568,7 @@ export class Game {
       sprinting: this.local.sprinting,
       bobTime: this.local.bobTime,
       flashOn,
-      visible: alive && !this.local.hiddenSpot && this.scareTimer <= 0 && this.mode === 'playing',
+      visible: alive && !downed && !this.local.hiddenSpot && this.scareTimer <= 0 && this.mode === 'playing',
     });
     this.updateScare(dt);
     this.updateFear(dt, alive);
@@ -571,7 +636,29 @@ export class Game {
     }
   }
 
-  // Dead or clocked out: watch through a teammate's eyes.
+  // Q = flare, R = throw a noisemaker
+  updateGearKeys(input, me) {
+    if (!me || me.h) return;
+    const [flares, noisemakers] = me.g || [0, 0];
+    if (input.wasPressed('KeyQ') && flares > 0) {
+      this.sendInteract({ kind: 'gear', item: 'flare' });
+      Profile.use('flare');
+    }
+    if (input.wasPressed('KeyR') && noisemakers > 0) {
+      // Lands up to throwDist ahead, or just before the first thing in the way
+      const fx = -Math.sin(this.local.yaw), fz = -Math.cos(this.local.yaw);
+      let x = this.local.pos.x, z = this.local.pos.z;
+      for (let d = 0.5; d <= CONFIG.gear.throwDist; d += 0.5) {
+        const nx = this.local.pos.x + fx * d, nz = this.local.pos.z + fz * d;
+        if (this.world.collision.segmentBlocked(x, z, nx, nz)) break;
+        x = nx; z = nz;
+      }
+      this.sendInteract({ kind: 'gear', item: 'noisemaker', x, z });
+      Profile.use('noisemaker');
+    }
+  }
+
+  // Lost or clocked out: watch through a teammate's eyes.
   updateSpectate() {
     if (this.scareTimer > 0 || !this.snap) return;
     const others = Object.entries(this.snap.players).filter(([id, p]) => id !== this.localId && p.a && !p.o);
@@ -645,6 +732,9 @@ export class Game {
       const dot = (dir.x * (ep.x - cp.x) + dir.z * (ep.z - cp.z)) / Math.max(0.01, d);
       if (dot > 0.85 && d < 25) target = Math.min(1, target + 0.25 * (1 - d / 25));
     }
+    const me = this.snap?.players[this.localId];
+    if (me?.dn === 'd') target = Math.max(target, 0.85);
+    if (me?.dn === 'p') target = Math.max(target, 0.45 + 0.4 * (1 - me.bl / CONFIG.downed.bleedSec));
     if (this.snap?.ph === 'overtime') target = Math.max(target, 0.18);
     if (this.scareTimer > 0) target = 1;
     const rate = target > this.fear ? 3 : 0.7;
@@ -667,32 +757,43 @@ export class Game {
     } else {
       this.audio.heartbeat = 0;
     }
+    // Noisemakers beep
+    this.beepTimer = (this.beepTimer || 0) - dt;
+    if (this.beepTimer <= 0 && this.snap?.nm?.length) {
+      this.beepTimer = 0.45;
+      for (const n of this.snap.nm) this.audio.beep(Math.max(0, 1 - dist2D(cp.x, cp.z, n.x, n.z) / 40));
+    }
     if (this.generatorPos) this.audio.setGeneratorDistance(dist2D(cp.x, cp.z, this.generatorPos[0], this.generatorPos[1]));
     this.audio.update(dt);
   }
 
   updateHUD(me, alive) {
     const snap = this.snap;
-    const map = this.map;
+    const order = this.order;
     const elapsed = snap ? CONFIG.shiftLengthSec - snap.tl : 0;
 
-    const tasks = map.tasks.map((t) => ({
+    const tasks = order.tasks.map((t) => ({
       id: t.id,
       label: t.label,
       done: !!snap?.tasks[t.id],
       locked: !(t.after || []).every((id) => snap?.tasks[id]),
     }));
-    if (snap?.fin) tasks.push({ id: 'final', label: map.finalObjective.label, done: !!me?.o, locked: false, final: true });
+    // Forged jobs get slipped into the list
+    for (const f of snap?.fg || []) {
+      tasks.splice(Math.min(f.at, tasks.length), 0, { id: f.id, label: f.label, forged: true, forgeLevel: this.forgeLevel });
+    }
+    if (snap?.fin) tasks.push({ id: 'final', label: this.map.finalObjective.label, done: !!me?.o, locked: false, final: true });
 
     this.ui.updateHUD({
-      stamina: (this.local.stamina / CONFIG.player.staminaMax) * 100,
+      stamina: (this.local.stamina / this.local.staminaMax) * 100,
       battery: this.local.battery,
       flashOn: this.local.flashOn,
       clock: formatClock(elapsed),
       overtime: snap?.ph === 'overtime',
-      carrying: me?.cr ? map.items.find((i) => i.id === me.cr)?.label : null,
+      carrying: me?.cr ? order.items.find((i) => i.id === me.cr)?.label : null,
       tasks,
-      hidden: !!me?.h,
+      gear: me?.g || [0, 0],
+      downed: me?.dn ? { state: me.dn, struggle: me.st, bleed: me.bl } : null,
       spectating: !alive && this.scareTimer <= 0 ? this.spectateLabel : null,
     });
   }
@@ -704,4 +805,10 @@ function formatClock(elapsedSec) {
   const h = Math.floor(minutes / 60);
   const m = Math.floor(minutes % 60);
   return `${h === 0 ? 12 : h}:${String(m).padStart(2, '0')}`;
+}
+
+// Gear counts from another player can't be trusted blindly.
+function cleanGear(g) {
+  const n = (v) => Math.max(0, Math.min(3, Math.floor(Number(v) || 0)));
+  return { flare: n(g?.flare), noisemaker: n(g?.noisemaker) };
 }

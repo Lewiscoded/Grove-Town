@@ -8,17 +8,21 @@
 //   heat       -> where on the map players spend time (8m grid cells)
 //   flashStuns -> how often flashlights stunned it (builds tolerance)
 //   splitScore -> how spread out the crew usually is
+//   rescues    -> how often the crew came back for a caught teammate
+//   fooled / ignored -> how its forged work-order tasks went
 //
 // What it does with it (see EntityBrain.js):
 //   checks your favourite hiding spots first, patrols your usual
-//   routes, shrugs off flashlights, and hunts loners if you split up.
+//   routes, shrugs off flashlights, hunts loners if you split up,
+//   waits near people it pins if you tend to rescue them, and writes
+//   more convincing forgeries the more you see through them.
 // =============================================================
 
 const STORAGE_PREFIX = 'shift00.memory.v1.';
 const CELL = 8;
 
 function emptyMemory() {
-  return { shifts: 0, hideUse: {}, heat: {}, flashStuns: 0, splitScore: 0 };
+  return { shifts: 0, hideUse: {}, heat: {}, flashStuns: 0, splitScore: 0, rescues: 0, fooled: 0, ignored: 0 };
 }
 
 export class EntityMemory {
@@ -27,7 +31,7 @@ export class EntityMemory {
     this.key = STORAGE_PREFIX + map.id;
     this.data = this.load();
     // What happened during THIS shift (merged into `data` at the end)
-    this.cur = { hideUse: {}, heat: {}, heatSamples: 0, stuns: 0, spreadSum: 0, spreadSamples: 0, caughtHiding: 0 };
+    this.cur = { hideUse: {}, heat: {}, heatSamples: 0, stuns: 0, spreadSum: 0, spreadSamples: 0, caughtHiding: 0, rescues: 0, fooled: 0, ignored: 0 };
     this.sampleTimer = 0;
   }
 
@@ -62,6 +66,30 @@ export class EntityMemory {
 
   recordCatch(spotId) {
     if (spotId) this.cur.caughtHiding++;
+  }
+
+  recordRescue() {
+    this.cur.rescues++;
+  }
+
+  // fooled = someone walked into a forged task; otherwise it was ignored
+  recordForgery(fooled) {
+    if (fooled) this.cur.fooled++;
+    else this.cur.ignored++;
+  }
+
+  // 0 = obvious fake (red ink, misspelt) ... 2 = looks just like a real task.
+  // It gets better with experience, and faster if you keep seeing through it.
+  get forgeryLevel() {
+    const d = this.data;
+    let lvl = Math.floor(d.shifts / 3);
+    if (d.ignored > d.fooled) lvl += 1;
+    return Math.min(2, lvl);
+  }
+
+  // More forgeries per shift once it learns they work on you
+  get forgeryBudget() {
+    return 1 + Math.min(2, Math.floor(this.data.fooled / 2));
   }
 
   // Samples player positions once per second.
@@ -145,12 +173,18 @@ export class EntityMemory {
     }
     if (cur.heatSamples > 30) lines.push('It learned the paths you walk.');
     if (cur.caughtHiding > 0) lines.push('It found someone hiding. It knows that trick now.');
+    if (cur.rescues > 0) lines.push('You came back for each other. Next time, it will wait for you.');
+    if (cur.fooled > 0) lines.push(`Its handwriting fooled you ${cur.fooled === 1 ? 'once' : cur.fooled + ' times'}. It will write more.`);
+    else if (cur.ignored > 0) lines.push('You saw through its work orders. It will practise its handwriting.');
 
     // Merge
     for (const [k, v] of Object.entries(cur.hideUse)) d.hideUse[k] = (d.hideUse[k] || 0) + v;
     for (const k of Object.keys(d.heat)) d.heat[k] *= 0.7; // older habits fade
     for (const [k, v] of Object.entries(cur.heat)) d.heat[k] = (d.heat[k] || 0) + v;
     d.flashStuns += cur.stuns;
+    d.rescues += cur.rescues;
+    d.fooled += cur.fooled;
+    d.ignored += cur.ignored;
     d.shifts += 1;
     this.save();
 

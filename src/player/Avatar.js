@@ -139,6 +139,12 @@ export class Avatar {
     this.head.rotation.x = this.target.pitch * 0.8;
     this.aim.rotation.x = this.target.pitch;
 
+    // Downed: lying on their back (dragged or pinned)
+    const down = !!s.dn;
+    g.rotation.x = down ? -Math.PI / 2 : 0;
+    if (down) g.position.y += 0.25;
+    this.armR.rotation.x = down ? -2.8 : -1.1; // arm stretched back over their head
+
     this.walk += s.m ? dt * 9 : 0;
     const swing = s.m ? Math.sin(this.walk) * 0.55 : 0;
     this.legL.rotation.x = swing;

@@ -47,21 +47,45 @@ To play the game online, host it on **GitHub Pages** (Settings → Pages → dep
 | WASD / Mouse | Move / look |
 | Shift | Run (loud: the entity hears it) |
 | F | Flashlight (drains battery; hold it on the entity to stun it) |
-| E | Interact: pick up, work on tasks (some need holding), hide |
+| E | Interact: pick up, work on tasks (some need holding), hide, free a crewmate · mash to struggle |
 | G | Drop what you're carrying |
+| Q / R | Light a flare / throw a noisemaker |
 | Esc | Release the mouse |
 
 ---
 
 ## How a shift works (The Cabin)
 
-1. **Clock in** at the van. Dispatch radios in: the ranger station's power is out.
-2. **Calm (45 s):** the birds are singing and the entity is asleep. Get moving.
+1. **Clock in** at the van. Dispatch radios in: the ranger station's power is out, and *nothing gets added to the work order mid-shift*. Remember that.
+2. **Calm (45 s):** the birds are singing and the fireflies are out. It's asleep. Get moving.
 3. **The birds stop.** It's awake.
-4. **Work order:** fetch the fuel can (shed) → refuel + start the generator → find the spare fuse (weather station) → replace the fuse → log the weather reading → radio dispatch.
-5. **Clock out at the van.** Everyone who clocks out survives.
-6. **6:00 AM: overtime.** If you're still out there, it gets faster, and hiding stops working.
-7. **"What it learned"** shows on the end screen.
+4. **Work the order.** Every shift deals a **random work order**: the generator and fuse jobs are always on it, plus 2–3 extras (weather station, trail cameras, firewood, logbook, shed breaker, path-lamp bulb). Items like the fuel can and fuse turn up in different places each time.
+5. **Escalation:** every finished job makes it more dangerous (faster, sharper-eyed, more forgeries). The cabin lights stutter when it levels up.
+6. **Clock out at the van** once the radio call is done. Everyone who clocks out survives and gets paid.
+7. **6:00 AM — overtime.** Stay too long and it gets faster, and hiding stops working.
+8. The **incident report** shows who made it, your **pay stub**, and what it learned.
+
+### Forged tasks
+Partway through the shift it slips **fake jobs** onto your clipboard, somewhere out in the woods. Walk up to one and it springs: it appears behind you. At first its handwriting gives it away (red ink, spelling mistakes). As it learns, its forgeries look more and more like the real thing.
+
+### Getting caught
+It doesn't kill you outright. It **drags you into the woods**.
+- **Struggle:** mash **E** to break free. It's harder every time you get caught.
+- **Your crew** can make it drop you by holding their flashlights on it.
+- If it gets you to its spot, you're **pinned**. Your crew has 45 seconds to find you and hold **E** to free you. Use your flashlight (**F**) to signal them.
+- If nobody comes, you're gone (you spectate). In solo, being pinned ends the shift.
+
+### Pay + the supply locker
+Everyone gets paid per finished task, plus bonuses for clocking out and rescuing crewmates. Missing workers lose half their pay. Spend it in the **Supply locker** (main menu or the break room):
+
+| Gear | Price | What it does |
+|---|---|---|
+| Heavy-duty battery | $150 | Flashlight drains 35% slower (permanent) |
+| Work boots | $200 | Sprint 25% longer (permanent) |
+| Road flare | $60 | **Q** — it won't come within 6m of the light for 15s |
+| Noisemaker | $40 | **R** — throw it; it goes to investigate |
+
+Your cash and gear are saved in your own browser.
 
 ### "It Learns"
 The entity's memory is saved in the **host's** browser and carries over between shifts:
@@ -72,6 +96,8 @@ The entity's memory is saved in the **host's** browser and carries over between 
 | Where you walk | Patrols those areas |
 | Flashlight stuns | Needs more light to be stunned, and recovers faster |
 | Whether you split up | Stalks whoever wanders off alone |
+| Whether you rescue each other | Waits near the people it pins |
+| How its forgeries went | Writes more of them, and better ones |
 
 You can reset it with **Wipe entity memory** on the main menu.
 
@@ -93,6 +119,7 @@ src/
     HostSession.js         The host's "server": clock, tasks, items, hiding, catches
     MenuBackdrop.js        Live 3D scene behind the main menu
     Settings.js            Player options (saved in the browser)
+    Profile.js             Your cash + gear (supply locker catalogue)
     Input.js               Keyboard, mouse, pointer lock
 
   net/Network.js           PeerJS host/join/send/broadcast
@@ -125,7 +152,8 @@ src/
     Viewmodel.js           Your hands + flashlight in first person
     Avatar.js              How other players look (vest, hard hat, beam, name tag)
 
-  tasks/TaskManager.js     The work order
+  tasks/TaskManager.js     Tracks which jobs are done
+  tasks/WorkOrder.js       Deals a random work order each shift
   audio/AudioManager.js    All sounds, generated with Web Audio (no files)
   ui/UI.js                 Menus, lobby roster, HUD, settings, incident report
   utils/                   Small maths / random / geometry helpers
@@ -152,7 +180,7 @@ Mouse sensitivity, field of view, brightness, volume, pixel size, VHS effects an
 
 1. Copy `src/maps/cabin/cabinMap.js` to `src/maps/<name>/<name>Map.js`.
 2. Change the `id`, `name`, `description` and `seed`.
-3. Fill in the data: `spawns`, `entitySpawn`, `items`, `tasks`, `hidingSpots`, `finalObjective`.
+3. Fill in the data: `spawns`, `entitySpawn`, `workOrder` (which tasks are always/optional), `tasks`, `items` (with spawn points), `forgeries`, `hidingSpots`, `finalObjective`.
 4. Build the scenery in `build(ctx)` using the helpers in `common/props.js` and `common/nature.js` (`createTerrain`, `addWall`, `buildWindow`, `buildHideBox`, `buildPines`, …). Set `ctx.heightAt` from your terrain and return `{ heightAt, setPower, update }`. Anything that should block movement must add a collider. The helpers do this for you.
 5. Return `waypoints` that cover the walkable area. Put one either side of every doorway.
 6. React to tasks in `onTaskComplete(id, api)` (`api.setPower`, `api.radio`, `api.message`, `api.isDone`).
@@ -166,9 +194,8 @@ Almost every number is in **`src/config.js`**: shift length, calm phase, player 
 ## Roadmap (next sets)
 - Opening sequence: 3D break-room lobby, van ride in
 - Proximity voice chat (and the entity hearing your real voice)
-- "Wrong" tasks the entity adds to the work order
-- More maps
-- Death options (ghost / revive)
+- Two-person tasks
+- More maps + more gear
 - Real sound effects and models
 
 ---

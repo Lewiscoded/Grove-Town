@@ -190,6 +190,24 @@ export class AudioManager {
     this.burst('bandpass', 1800, 0.15, 0.01, 0.5, 3);
   }
 
+  // Road flare igniting: a crackling hiss
+  flare() {
+    if (!this.ctx) return;
+    this.burst('highpass', 2200, 0.25, 0.02, 1.6);
+    this.burst('bandpass', 900, 0.12, 0.05, 2.5, 0.8);
+  }
+
+  throwSound() {
+    if (!this.ctx) return;
+    this.burst('bandpass', 600, 0.1, 0.01, 0.15, 2);
+  }
+
+  // Noisemaker beep (volume by distance)
+  beep(volume) {
+    if (!this.ctx || volume <= 0.01) return;
+    this.tone('square', 1760, null, 0.06 * volume, 0.005, 0.08);
+  }
+
   blip() {
     if (!this.ctx) return;
     this.tone('square', 660, 990, 0.05, 0.005, 0.12);
