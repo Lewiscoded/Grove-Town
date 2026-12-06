@@ -4,29 +4,89 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Grove Town</title>
-  <meta name="description" content="Grove Town — a horror game by lewiscoded. Coming soon." />
+  <meta name="description" content="Grove Town — a horror game by lewiscoded, set in the Horrithion universe. Be home before the siren." />
   <link rel="icon" href="data:," />
-  <link href="https://fonts.googleapis.com/css2?family=Special+Elite&display=swap" rel="stylesheet" />
-  <style>
-    html, body { margin: 0; height: 100%; background: #050605; color: #d8d2bf; font-family: 'Special Elite', 'Courier New', monospace; overflow: hidden; }
-    body { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
-    .sign { border: 3px solid #6a5a3a; padding: 28px 46px; background: radial-gradient(ellipse at center, #1a1810, #0b0a07); box-shadow: 0 0 80px rgba(0, 0, 0, 0.9); transform: rotate(-1deg); }
-    .welcome { letter-spacing: 6px; font-size: 14px; color: #8a7e62; }
-    h1 { margin: 8px 0; font-size: clamp(48px, 9vw, 96px); font-weight: normal; letter-spacing: 6px; }
-    .pop { font-size: 14px; color: #8a7e62; letter-spacing: 3px; }
-    .pop s { color: #6a2a20; }
-    .soon { margin-top: 40px; font-size: 16px; letter-spacing: 6px; color: #5a5444; animation: blink 2.4s steps(2) infinite; }
-    footer { position: fixed; bottom: 18px; font-size: 12px; letter-spacing: 6px; color: #2e2b22; }
-    @keyframes blink { 50% { opacity: 0.3; } }
-  </style>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=VT323&family=Special+Elite&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css" />
+  <script type="importmap">
+    { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+  </script>
 </head>
 <body>
-  <div class="sign">
-    <div class="welcome">WELCOME TO</div>
-    <h1>GROVE TOWN</h1>
-    <div class="pop">POP. <s>1,214</s> 0</div>
+  <div id="game-container"></div>
+
+  <div id="ui">
+    <!-- ============ LOADING ============ -->
+    <section id="screen-loading" class="screen"><p class="blink">ENTERING GROVE TOWN…</p></section>
+
+    <!-- ============ TITLE ============ -->
+    <section id="screen-title" class="screen hidden">
+      <div class="title-sign">
+        <div class="sign-top">WELCOME TO</div>
+        <h1>GROVE TOWN</h1>
+        <div class="sign-pop">POP. <s>1,214</s> <span id="pop-now">1,213</span></div>
+        <div class="sign-sub">A FACILITY STAFF COMMUNITY</div>
+      </div>
+      <nav class="title-menu">
+        <button id="btn-continue" class="hidden">CONTINUE <small id="continue-label"></small></button>
+        <button id="btn-new">NEW GAME</button>
+        <button id="btn-settings">SETTINGS</button>
+      </nav>
+      <p class="title-tag">Be home before the siren.</p>
+      <footer>lewiscoded · a Horrithion story</footer>
+    </section>
+
+    <!-- ============ HUD ============ -->
+    <section id="hud" class="hidden">
+      <div id="clock"></div>
+      <div id="objectives"></div>
+      <div id="items"></div>
+      <div id="crosshair"></div>
+      <div id="prompt" class="hidden"><kbd>E</kbd><span></span></div>
+      <div id="detect" class="hidden"><div class="eye"><i></i></div><div class="bar"><b></b></div><em></em></div>
+      <div id="stamina"><b></b></div>
+      <div id="subtitles"></div>
+      <div id="hint" class="hidden"></div>
+    </section>
+
+    <!-- ============ PAPER (slips, notices, notes) ============ -->
+    <section id="screen-paper" class="screen overlay hidden">
+      <article id="paper"></article>
+      <p class="paper-close"><kbd>E</kbd> / click to put it down</p>
+    </section>
+
+    <!-- ============ CHAPTER CARD ============ -->
+    <section id="screen-card" class="screen hidden">
+      <div id="card-small"></div>
+      <div id="card-big"></div>
+      <div id="card-sub"></div>
+    </section>
+
+    <!-- ============ PAUSE ============ -->
+    <section id="screen-pause" class="screen overlay hidden">
+      <div class="panel">
+        <h2>PAUSED</h2>
+        <button id="btn-resume">RESUME</button>
+        <button id="btn-pause-settings">SETTINGS</button>
+        <button id="btn-quit">QUIT TO TITLE</button>
+        <p class="controls">WASD move · SHIFT run · C crouch · F torch · E use · ESC pause</p>
+      </div>
+    </section>
+
+    <!-- ============ SETTINGS ============ -->
+    <section id="screen-settings" class="screen overlay hidden">
+      <div class="panel">
+        <h2>SETTINGS</h2>
+        <div id="settings-list"></div>
+        <button id="btn-settings-close">BACK</button>
+      </div>
+    </section>
+
+    <div id="fade"></div>
   </div>
-  <p class="soon">COMING SOON</p>
-  <footer>lewiscoded</footer>
+
+  <script type="module" src="src/main.js"></script>
 </body>
 </html>
