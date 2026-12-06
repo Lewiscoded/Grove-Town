@@ -3,7 +3,7 @@
 A first-person horror game by **lewiscoded**, set in the Horrithion universe.
 Built with three.js — runs in the browser, nothing to install.
 
-**▶ Play: https://lewiscoded.github.io/SHIFT-00/**
+**▶ Play: https://lewiscoded.github.io/Grove-Town/**
 
 > Grove Town is where the Facility's guards, staff and their families live.
 > You're sixteen. You live in Unit 333. Your Youth Work Order came this morning.
