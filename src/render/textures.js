@@ -15,8 +15,11 @@ const cache = new Map();
 function toTexture(canvas) {
   const t = new THREE.CanvasTexture(canvas);
   t.magFilter = THREE.NearestFilter;
-  t.minFilter = THREE.NearestFilter;
-  t.generateMipmaps = false;
+  // Crisp pixels up close, but mipmapped in the distance: without
+  // this, far-away textures shimmer and sparkle as you move.
+  t.minFilter = THREE.NearestMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.anisotropy = 4;
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
@@ -74,8 +77,8 @@ const PAINTERS = {
   },
   asphalt(ctx, s, rng) {
     noiseFill(ctx, s, s, '#4a4c4e', 0.2, rng);
-    speckle(ctx, s, s, '#6a6c6e', 120, rng);
-    speckle(ctx, s, s, '#c8ccd2', 40, rng, 2); // salt + snow
+    speckle(ctx, s, s, '#5c5e62', 120, rng);
+    speckle(ctx, s, s, '#8a8e94', 22, rng, 1); // road salt
   },
   // Pale bark of the grove trees (not from anywhere inside the walls)
   palebark(ctx, s, rng) {

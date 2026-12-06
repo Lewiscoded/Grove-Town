@@ -12,28 +12,37 @@ import * as THREE from 'three';
 import { CONFIG } from '../config.js';
 import { tex } from './textures.js';
 
-export function psxify(material, snap = CONFIG.render.vertexSnap) {
-  const s = snap.toFixed(1);
+// One shared uniform for every PSX material, so the wobble can be
+// turned down or off from the settings without recompiling.
+export const PSX_SNAP = { value: CONFIG.render.vertexSnap };
+
+// snap = false: skip the wobble (big flat ground pieces — snapping
+// them makes roads and terrain flicker through each other).
+export function psxify(material, snap = true) {
+  if (!snap) return material;
   material.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader.replace(
+    shader.uniforms.uSnap = PSX_SNAP;
+    shader.vertexShader = 'uniform float uSnap;\n' + shader.vertexShader.replace(
       '#include <project_vertex>',
       `#include <project_vertex>
       if (gl_Position.w > 0.0) {
         vec4 psxPos = gl_Position;
         psxPos.xyz /= psxPos.w;
-        psxPos.xy = floor(psxPos.xy * ${s}) / ${s};
+        vec2 grid = vec2(uSnap * 1.7778, uSnap);
+        psxPos.xy = floor(psxPos.xy * grid + 0.5) / grid;
         psxPos.xyz *= psxPos.w;
         gl_Position = psxPos;
       }`
     );
   };
-  material.customProgramCacheKey = () => 'psx' + s;
+  material.customProgramCacheKey = () => 'psx';
   return material;
 }
 
 // Standard lit, flat-shaded material.
 export function lambert(color = 0xffffff, opts = {}) {
-  return psxify(new THREE.MeshLambertMaterial({ color, flatShading: true, ...opts }));
+  const { snap = true, ...rest } = opts;
+  return psxify(new THREE.MeshLambertMaterial({ color, flatShading: true, ...rest }), snap);
 }
 
 // Unlit material (glowing things: eyes, windows, bulbs).

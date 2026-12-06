@@ -12,6 +12,7 @@ import { mergeGeometries, jitter, verticalShade } from '../utils/geometry.js';
 import { box, cyl, place, buildSign, buildVan, buildCrate, buildBarrel, buildWallPaper } from './props.js';
 import { createTerrain, scatter, buildPines } from './nature.js';
 import { buildHouse } from './house.js';
+import { buildDetails } from './details.js';
 import {
   BOUNDS, ROADS, CUL_DE_SAC, UNITS, EMPTY_LOT, BUILDINGS, TRANSPORT_YARD,
   FACILITY_FENCE_X, GROVE_FENCE_Z, WATER_TOWER, STREETLIGHTS,
@@ -69,17 +70,24 @@ export function buildTown(scene, collision) {
   const pines = scatter(createRng(12), 260, { minR: 60, maxR: 175, spacing: 3.4, avoid: (x, z) => inTown(x + 11, z - 30, 6) || z - 30 < GROVE_FENCE_Z - 2 });
   buildPines(ctx, pines.map((p) => ({ ...p, x: p.x + 11, z: p.z - 30, scale: p.scale * 1.3 })), { snowy: true });
 
+  town.details = buildDetails(ctx, town);
   return town;
 }
 
 // ---------- roads ----------
 function buildRoads(ctx) {
-  const asphalt = lambert(0xffffff, { map: mat('asphalt').map });
+  // Ground decals: no vertex wobble + pulled toward the camera in the
+  // depth buffer, so they never flicker through the snow under them.
+  const decal = (m, layer) => Object.assign(m, { polygonOffset: true, polygonOffsetFactor: -layer, polygonOffsetUnits: -layer * 2 });
+  const asphalt = decal(lambert(0xffffff, { map: mat('asphalt').map, snap: false }), 1);
+  const dashMat = decal(new THREE.MeshBasicMaterial({ color: 0x8a8460 }), 3);
+  const circleMat = decal(lambert(0xffffff, { map: mat('asphalt').map, snap: false }), 2);
   const add = (w, d, x, z, m, y = 0.02) => {
     const p = new THREE.Mesh(new THREE.PlaneGeometry(w, d), m);
     p.rotation.x = -Math.PI / 2;
     p.position.set(x, y, z);
     p.userData.noCast = true;
+    p.receiveShadow = true;
     // world-sized UVs
     const uv = p.geometry.attributes.uv;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * w) / 4, (uv.getY(i) * d) / 4);
@@ -93,14 +101,14 @@ function buildRoads(ctx) {
     const cx = (ax + bx) / 2, cz = (az + bz) / 2;
     if (along) {
       add(len, r.width, cx, cz, asphalt);
-      for (let x = Math.min(ax, bx) + 2; x < Math.max(ax, bx); x += 6) add(2.4, 0.15, x, cz, glow(0x8a8460), 0.025); // centre dashes
+      for (let x = Math.min(ax, bx) + 2; x < Math.max(ax, bx); x += 6) add(2.4, 0.15, x, cz, dashMat, 0.03); // centre dashes
     } else {
       add(r.width, len, cx, cz, asphalt);
     }
   }
-  const circle = new THREE.Mesh(new THREE.CircleGeometry(CUL_DE_SAC.r, 20), asphalt);
+  const circle = new THREE.Mesh(new THREE.CircleGeometry(CUL_DE_SAC.r, 24), circleMat);
   circle.rotation.x = -Math.PI / 2;
-  circle.position.set(CUL_DE_SAC.x, 0.022, CUL_DE_SAC.z);
+  circle.position.set(CUL_DE_SAC.x, 0.025, CUL_DE_SAC.z);
   circle.userData.noCast = true;
   ctx.scene.add(circle);
   // The little island in the middle of the cul-de-sac
@@ -230,7 +238,8 @@ function buildTransportYard(ctx) {
   // Locked gate (Day 3 opens it)
   chainFence(ctx, [Y.gateX - 3, Y.maxZ], [Y.gateX + 3, Y.maxZ], { gate: true });
   buildSign(ctx, Y.gateX + 4.5, Y.maxZ + 0.6, 0, ['TRANSPORT', 'AUTHORISED ONLY'], { w: 1.6, h: 0.7 });
-  const pad = new THREE.Mesh(new THREE.PlaneGeometry(Y.maxX - Y.minX, Y.maxZ - Y.minZ), lambert(0x9a9ea2, { map: mat('concrete').map }));
+  const padMat = lambert(0x9a9ea2, { map: mat('concrete').map, snap: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+  const pad = new THREE.Mesh(new THREE.PlaneGeometry(Y.maxX - Y.minX, Y.maxZ - Y.minZ), padMat);
   pad.rotation.x = -Math.PI / 2;
   pad.position.set((Y.minX + Y.maxX) / 2, 0.012, (Y.minZ + Y.maxZ) / 2);
   pad.userData.noCast = true;

@@ -51,7 +51,8 @@ export class LocalPlayer {
     L.shadow.mapSize.set(512, 512);
     L.shadow.camera.near = 0.2;
     L.shadow.camera.far = 30;
-    L.shadow.bias = -0.002;
+    L.shadow.bias = -0.0008;
+    L.shadow.normalBias = 0.03;
     this.flashlight = L;
     camera.add(L, L.target);
 

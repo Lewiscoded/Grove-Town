@@ -5,14 +5,16 @@
 //   Settings.onChange(fn)        -> fn(key, value) on every change
 // =============================================================
 
-const KEY = 'grovetown.settings.v1';
+const KEY = 'grovetown.settings.v2';
 
 export const SETTING_DEFS = {
   sensitivity: { label: 'Mouse sensitivity', min: 0.2, max: 3, step: 0.05, default: 1 },
   fov: { label: 'Field of view', min: 60, max: 100, step: 1, default: 75 },
   brightness: { label: 'Brightness', min: 0.6, max: 2.2, step: 0.05, default: 1.1 },
   volume: { label: 'Volume', min: 0, max: 1, step: 0.05, default: 0.8 },
-  pixelScale: { label: 'Pixel size (PSX)', min: 1, max: 5, step: 1, default: 3 },
+  pixelScale: { label: 'Pixel size (PSX)', min: 1, max: 5, step: 1, default: 2 },
+  wobble: { label: 'PS1 vertex wobble', type: 'toggle', default: true },
+  bloom: { label: 'Glow (bloom)', type: 'toggle', default: true },
   filmFx: { label: 'VHS film effects', type: 'toggle', default: true },
   shadows: { label: 'Shadows', type: 'toggle', default: true },
 };

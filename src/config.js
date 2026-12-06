@@ -36,11 +36,11 @@ export const CONFIG = {
   },
 
   render: {
-    pixelScale: 3,
-    colorLevels: 24,
-    vertexSnap: 140,
+    pixelScale: 2,
+    colorLevels: 40,
+    vertexSnap: 260,      // higher = less PS1 wobble
     exposure: 1.2,
     flashlightIntensity: 110,
-    // Day / night looks are in world/TimeOfDay.js
+    // Day / evening / night looks are the PRESETS in world/World.js
   },
 };

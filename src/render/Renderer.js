@@ -24,21 +24,51 @@ const POST_VERTEX = /* glsl */ `
   }
 `;
 
+// Bloom: bright parts of the frame are blurred and added back on,
+// so streetlights, windows and torches glow in the snow and fog.
+const BRIGHT_FRAGMENT = /* glsl */ `
+  uniform sampler2D tDiffuse;
+  uniform float uThreshold;
+  varying vec2 vUv;
+  void main() {
+    vec3 c = texture2D(tDiffuse, vUv).rgb;
+    float l = max(c.r, max(c.g, c.b));
+    gl_FragColor = vec4(c * smoothstep(uThreshold, uThreshold + 0.6, l), 1.0);
+  }
+`;
+const BLUR_FRAGMENT = /* glsl */ `
+  uniform sampler2D tDiffuse;
+  uniform vec2 uDir; // one texel step, horizontal or vertical
+  varying vec2 vUv;
+  void main() {
+    vec3 c = texture2D(tDiffuse, vUv).rgb * 0.227;
+    c += texture2D(tDiffuse, vUv + uDir * 1.385).rgb * 0.316;
+    c += texture2D(tDiffuse, vUv - uDir * 1.385).rgb * 0.316;
+    c += texture2D(tDiffuse, vUv + uDir * 3.231).rgb * 0.070;
+    c += texture2D(tDiffuse, vUv - uDir * 3.231).rgb * 0.070;
+    gl_FragColor = vec4(c, 1.0);
+  }
+`;
+
 const POST_FRAGMENT = /* glsl */ `
   uniform sampler2D tDiffuse;
+  uniform sampler2D tBloom;
   uniform vec2 uResolution;   // low-res size
   uniform float uLevels;
   uniform float uTime;
   uniform float uFlash;       // red flash for scares (0..1)
-  uniform float uFear;        // 0..1, how close/visible the entity is
+  uniform float uFear;        // 0..1, how close/visible danger is
   uniform float uBrightness;
   uniform float uFilm;        // 1 = VHS effects on
   uniform float uExposure;
+  uniform float uBloom;       // bloom strength (0 = off)
+  uniform vec3 uGrade;        // colour tint per time of day
+  uniform vec3 uShadowTint;   // what the darks lean toward
   varying vec2 vUv;
 
   float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 
-  // Filmic curve: keeps bright flashlight hot-spots from blowing out
+  // Filmic curve: keeps bright hot-spots from blowing out
   vec3 aces(vec3 x) {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
   }
@@ -56,52 +86,55 @@ const POST_FRAGMENT = /* glsl */ `
     // Slight CRT lens curve
     if (uFilm > 0.5) {
       vec2 c = uv - 0.5;
-      uv = 0.5 + c * (1.0 + 0.08 * dot(c, c));
+      uv = 0.5 + c * (1.0 + 0.06 * dot(c, c));
     }
 
-    // VHS tracking: rows shift sideways, a band rolls up the screen
+    // VHS tracking glitches only when you're in danger
     float row = floor(uv.y * uResolution.y);
     float jitter = (hash(vec2(row, floor(uTime * 24.0))) - 0.5) * 0.003 * uFear;
     float band = smoothstep(0.0, 0.02, 0.02 - abs(fract(uv.y * 0.7 - uTime * 0.23) - 0.5)) * uFear;
-    uv.x += jitter + band * 0.012 + (hash(vec2(floor(uTime * 3.0), 1.0)) > 0.97 ? 0.004 * uFilm : 0.0);
+    uv.x += jitter + band * 0.012;
 
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
 
-    // Chromatic aberration
-    float ca = (0.0012 + uFear * 0.0035) * uFilm;
+    // Chromatic aberration, stronger toward the edges only
+    vec2 fromC = uv - 0.5;
+    vec2 ca = fromC * (0.004 + uFear * 0.012) * uFilm;
     vec3 col;
-    col.r = texture(tDiffuse, uv + vec2(ca, 0.0)).r;
+    col.r = texture(tDiffuse, uv + ca).r;
     col.g = texture(tDiffuse, uv).g;
-    col.b = texture(tDiffuse, uv - vec2(ca, 0.0)).b;
+    col.b = texture(tDiffuse, uv - ca).b;
+    col += texture(tBloom, uv).rgb * uBloom;
     col = aces(col * uExposure);
     col = linearToOutputTexel(vec4(col, 1.0)).rgb;
 
-    // Brightness + colour grade: teal shadows, warm highlights
+    // Brightness + colour grade
     col *= uBrightness;
     float lum = dot(col, vec3(0.299, 0.587, 0.114));
-    col += vec3(0.010, 0.022, 0.032) * (1.0 - lum);
-    col = mix(col, col * vec3(1.08, 1.0, 0.86), smoothstep(0.25, 0.9, lum));
-    col = mix(col, vec3(lum), uFear * 0.45); // colour drains when it's near
+    col = mix(col, col * uGrade, 0.85);
+    col += uShadowTint * pow(1.0 - lum, 3.0);
+    col = mix(vec3(lum), col, 1.12);           // a touch more saturation
+    col = mix(col, vec3(lum), uFear * 0.45);   // colour drains when you're seen
 
     // PSX colour banding + ordered dither
     vec2 px = floor(uv * uResolution);
     col = floor((col + bayer(px) / uLevels) * uLevels + 0.5) / uLevels;
 
     // Scanlines (screen resolution)
-    col *= 1.0 - uFilm * 0.10 * step(0.5, fract(gl_FragCoord.y * 0.5));
+    col *= 1.0 - uFilm * 0.07 * step(0.5, fract(gl_FragCoord.y * 0.5));
 
     // Vignette, heavier and pulsing with fear
     float pulse = 1.0 + sin(uTime * 7.0) * 0.08 * uFear;
-    float vig = smoothstep(0.85 - uFear * 0.25, 0.25, length(vUv - 0.5) * pulse);
-    col *= mix(0.35, 1.0, vig);
+    float vig = smoothstep(0.9 - uFear * 0.25, 0.28, length(vUv - 0.5) * pulse);
+    col *= mix(0.4, 1.0, vig);
 
-    // Grain + static snow
+    // Fine grain (static only when in danger)
     float n = hash(px + floor(uTime * 24.0) * 7.13);
-    col += (n - 0.5) * (0.035 + uFear * 0.03) * max(uFilm, 0.4);
+    col += (n - 0.5) * (0.022 + uFear * 0.03) * max(uFilm, 0.4);
     col = mix(col, vec3(n), uFear * uFear * 0.035);
 
     col = mix(col, vec3(0.5, 0.0, 0.0), uFlash);
-    gl_FragColor = vec4(col, 1.0);
+    gl_FragColor = vec4(max(col, 0.0), 1.0);
   }
 `;
 
@@ -111,47 +144,61 @@ export class PSXRenderer {
     r.setPixelRatio(1);
     r.autoClear = false;
     r.shadowMap.enabled = true;
-    r.shadowMap.type = THREE.BasicShadowMap; // hard, pixelated shadows suit the PSX look
+    r.shadowMap.type = THREE.PCFShadowMap; // filtered, still crisp enough for the PSX look
     this.renderer = r;
     this.canvas = r.domElement;
     container.appendChild(this.canvas);
 
-    this.target = new THREE.WebGLRenderTarget(1, 1, {
-      minFilter: THREE.NearestFilter,
-      magFilter: THREE.NearestFilter,
-      depthBuffer: true,
+    // HDR target so lights brighter than white can bloom
+    const rt = (w, h, depth) => new THREE.WebGLRenderTarget(w, h, {
+      minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: depth, type: THREE.HalfFloatType,
     });
+    this.target = rt(1, 1, true);
+    this.target.texture.minFilter = this.target.texture.magFilter = THREE.NearestFilter;
+    this.bloomA = rt(1, 1, false);
+    this.bloomB = rt(1, 1, false);
 
-    this.postMaterial = new THREE.ShaderMaterial({
-      uniforms: {
-        tDiffuse: { value: this.target.texture },
-        uResolution: { value: new THREE.Vector2(1, 1) },
-        uLevels: { value: CONFIG.render.colorLevels },
-        uTime: { value: 0 },
-        uFlash: { value: 0 },
-        uFear: { value: 0 },
-        uBrightness: { value: 1 },
-        uFilm: { value: 1 },
-        uExposure: { value: CONFIG.render.exposure },
-      },
-      vertexShader: POST_VERTEX,
-      fragmentShader: POST_FRAGMENT,
-      depthTest: false,
-      depthWrite: false,
+    const fsMat = (fragmentShader, uniforms) => new THREE.ShaderMaterial({ uniforms, vertexShader: POST_VERTEX, fragmentShader, depthTest: false, depthWrite: false });
+    this.brightMaterial = fsMat(BRIGHT_FRAGMENT, { tDiffuse: { value: this.target.texture }, uThreshold: { value: 0.75 } });
+    this.blurMaterial = fsMat(BLUR_FRAGMENT, { tDiffuse: { value: null }, uDir: { value: new THREE.Vector2() } });
+
+    this.postMaterial = fsMat(POST_FRAGMENT, {
+      tDiffuse: { value: this.target.texture },
+      tBloom: { value: this.bloomA.texture },
+      uResolution: { value: new THREE.Vector2(1, 1) },
+      uLevels: { value: CONFIG.render.colorLevels },
+      uTime: { value: 0 },
+      uFlash: { value: 0 },
+      uFear: { value: 0 },
+      uBrightness: { value: 1 },
+      uFilm: { value: 1 },
+      uExposure: { value: CONFIG.render.exposure },
+      uBloom: { value: 0.8 },
+      uGrade: { value: new THREE.Vector3(1, 1, 1) },
+      uShadowTint: { value: new THREE.Vector3(0.0, 0.01, 0.025) },
     });
     this.postScene = new THREE.Scene();
     this.postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.postMaterial);
-    quad.frustumCulled = false;
-    this.postScene.add(quad);
+    this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.postMaterial);
+    this.quad.frustumCulled = false;
+    this.postScene.add(this.quad);
 
     this.flash = 0;       // set by the game for scares
     this.fear = 0;        // set by the game every frame
+    this.bloomStrength = 0.8; // set per time of day
     this.onResize = null; // game hooks in here to fix the camera aspect
 
     window.addEventListener('resize', () => this.resize());
     Settings.onChange((k) => { if (k === 'pixelScale') this.resize(); });
     this.resize();
+  }
+
+  // Colour grade for the current time of day
+  setGrade(tint, shadowTint, bloom, exposure = CONFIG.render.exposure) {
+    this.postMaterial.uniforms.uExposure.value = exposure;
+    this.postMaterial.uniforms.uGrade.value.set(...tint);
+    this.postMaterial.uniforms.uShadowTint.value.set(...shadowTint);
+    this.bloomStrength = bloom;
   }
 
   resize() {
@@ -162,8 +209,18 @@ export class PSXRenderer {
     const lw = Math.max(1, Math.floor(w / s));
     const lh = Math.max(1, Math.floor(h / s));
     this.target.setSize(lw, lh);
+    const bw = Math.max(1, Math.floor(lw / 2)), bh = Math.max(1, Math.floor(lh / 2));
+    this.bloomA.setSize(bw, bh);
+    this.bloomB.setSize(bw, bh);
+    this.bloomTexel = new THREE.Vector2(1 / bw, 1 / bh);
     this.postMaterial.uniforms.uResolution.value.set(lw, lh);
     this.onResize?.(w, h);
+  }
+
+  pass(material, target) {
+    this.quad.material = material;
+    this.renderer.setRenderTarget(target);
+    this.renderer.render(this.postScene, this.postCamera);
   }
 
   // viewmodelScene is optional (menus have none).
@@ -174,6 +231,8 @@ export class PSXRenderer {
     u.uFear.value = this.fear;
     u.uBrightness.value = Settings.get('brightness');
     u.uFilm.value = Settings.get('filmFx') ? 1 : 0;
+    const bloomOn = Settings.get('bloom') !== false;
+    u.uBloom.value = bloomOn ? this.bloomStrength : 0;
     const r = this.renderer;
     const shadows = !!Settings.get('shadows');
     if (shadows !== r.shadowMap.enabled) {
@@ -192,9 +251,21 @@ export class PSXRenderer {
       r.clearDepth();
       r.render(viewmodelScene, camera);
     }
+
+    if (bloomOn) {
+      this.pass(this.brightMaterial, this.bloomA);
+      const b = this.blurMaterial.uniforms;
+      for (let i = 0; i < 2; i++) {
+        b.tDiffuse.value = this.bloomA.texture; b.uDir.value.set(this.bloomTexel.x * (1 + i), 0);
+        this.pass(this.blurMaterial, this.bloomB);
+        b.tDiffuse.value = this.bloomB.texture; b.uDir.value.set(0, this.bloomTexel.y * (1 + i));
+        this.pass(this.blurMaterial, this.bloomA);
+      }
+    }
+
     r.setRenderTarget(null);
     r.clear();
-    r.render(this.postScene, this.postCamera);
+    this.pass(this.postMaterial, null);
   }
 
   clear() {

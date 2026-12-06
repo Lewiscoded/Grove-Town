@@ -20,10 +20,27 @@ const SKY_FRAGMENT = /* glsl */ `
   uniform vec3 uZenith;
   uniform vec3 uBand;      // a faint pale band low in the north (the ice, far away)
   uniform float uBandAmt;
+  uniform vec3 uCloud;
+  uniform float uCloudAmt;
+  uniform float uTime;
   varying vec3 vDir;
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float noise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
+  }
+  float fbm(vec2 p) { float v = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { v += a * noise(p); p *= 2.03; a *= 0.5; } return v; }
   void main() {
     float h = clamp(vDir.y, 0.0, 1.0);
     vec3 col = mix(uHorizon, uZenith, pow(h, 0.55));
+    // Slow, heavy snow clouds projected on a flat ceiling
+    if (vDir.y > 0.0) {
+      vec2 cp = vDir.xz / (vDir.y + 0.15) * 4.5 + vec2(uTime * 0.03, uTime * 0.01);
+      float c = smoothstep(0.42, 0.78, fbm(cp)) * (0.7 + 0.3 * fbm(cp * 3.1 + 7.0));
+      float fade = smoothstep(0.0, 0.25, vDir.y);
+      col = mix(col, uCloud, c * uCloudAmt * fade);
+    }
     float north = smoothstep(0.2, 1.0, -vDir.z);
     float band = exp(-pow((vDir.y - 0.04) * 30.0, 2.0)) * north;
     col += uBand * band * uBandAmt;
@@ -45,6 +62,9 @@ export class Atmosphere {
       uZenith: { value: new THREE.Color(0x6a7078) },
       uBand: { value: new THREE.Color(0x9ab4c8) },
       uBandAmt: { value: 0 },
+      uCloud: { value: new THREE.Color(0x8a9098) },
+      uCloudAmt: { value: 0.6 },
+      uTime: { value: 0 },
     };
     this.sky = new THREE.Mesh(
       new THREE.SphereGeometry(150, 16, 10),
@@ -84,7 +104,7 @@ export class Atmosphere {
     }
     const snowGeo = new THREE.BufferGeometry();
     snowGeo.setAttribute('position', new THREE.BufferAttribute(this.snowPos, 3));
-    this.snowMat = new THREE.PointsMaterial({ map: dot, color: 0xffffff, size: 0.09, sizeAttenuation: true, transparent: true, opacity: 0.85, depthWrite: false, fog: true });
+    this.snowMat = new THREE.PointsMaterial({ map: dot, color: 0xffffff, size: 0.06, sizeAttenuation: true, transparent: true, opacity: 0.9, depthWrite: false, fog: true });
     this.snow = new THREE.Points(snowGeo, this.snowMat);
     this.snow.frustumCulled = false;
     scene.add(this.snow);
@@ -109,7 +129,9 @@ export class Atmosphere {
     this._q = new THREE.Quaternion();
   }
 
-  setSky(horizon, zenith, { stars = 0, moon = 0, band = 0, snowColor = 0xffffff } = {}) {
+  setSky(horizon, zenith, { stars = 0, moon = 0, band = 0, snowColor = 0xffffff, cloud = 0x8a9098, cloudAmt = 0.6 } = {}) {
+    this.skyUniforms.uCloud.value.set(cloud);
+    this.skyUniforms.uCloudAmt.value = cloudAmt;
     this.skyUniforms.uHorizon.value.set(horizon);
     this.skyUniforms.uZenith.value.set(zenith);
     this.skyUniforms.uBandAmt.value = band;
@@ -120,6 +142,7 @@ export class Atmosphere {
 
   update(dt, time, camera, flashlightOn) {
     const cp = camera.position;
+    this.skyUniforms.uTime.value = time;
     this.sky.position.copy(cp);
     this.stars.position.copy(cp);
     this.moon.position.copy(cp).addScaledVector(this.moonDir, 120);
@@ -137,6 +160,8 @@ export class Atmosphere {
       let rx = f.x - cp.x, rz = f.z - cp.z;
       if (rx > half) f.x -= SNOW_BOX; else if (rx < -half) f.x += SNOW_BOX;
       if (rz > half) f.z -= SNOW_BOX; else if (rz < -half) f.z += SNOW_BOX;
+      // never right in front of the lens (they'd be huge blurry blobs)
+      if (Math.abs(f.x - cp.x) < 0.9 && Math.abs(f.z - cp.z) < 0.9 && Math.abs(f.y - 4) < 1.2) f.x += 1.8;
       this.snowPos[i * 3] = f.x;
       this.snowPos[i * 3 + 1] = cp.y - 4 + f.y;
       this.snowPos[i * 3 + 2] = f.z;

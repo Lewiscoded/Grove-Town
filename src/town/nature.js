@@ -59,7 +59,7 @@ export function createTerrain({ seed, size = 240, segments = 120, amplitude = 2.
       + (noise(x / 9 + 50, z / 9) - 0.5) * 0.8
       + (noise(x / 3.5, z / 3.5 + 90) - 0.5) * 0.18;
     const r = Math.hypot(x - center[0], z - center[1]);
-    if (r > rimRadius) h += ((r - rimRadius) / 18) ** 2 * 6; // hills ring the map
+    if (r > rimRadius) h += Math.min(((r - rimRadius) / 18) ** 2 * 6, 24); // hills ring the map (capped, or the map edge becomes a wall in the sky)
     return h * wildness(x, z);
   }
 
@@ -84,7 +84,7 @@ export function createTerrain({ seed, size = 240, segments = 120, amplitude = 2.
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.computeVertexNormals();
 
-  const mesh = new THREE.Mesh(geo, lambert(0xffffff, { map: tex(ground, size / 5, size / 5), vertexColors: true }));
+  const mesh = new THREE.Mesh(geo, lambert(0xffffff, { map: tex(ground, size / 5, size / 5), vertexColors: true, snap: false, flatShading: false }));
   mesh.userData.noCast = true; // receives shadows, doesn't cast them
   return { mesh, heightAt, wildness };
 }

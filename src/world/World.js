@@ -13,18 +13,20 @@ import { buildTown } from '../town/buildTown.js';
 import { PATROLS } from '../town/layout.js';
 import { buildPerson } from '../actors/Person.js';
 import { Patrol } from '../actors/Patrol.js';
+import { updateDetails } from '../town/details.js';
 
 const PRESETS = {
   //          fog colour   near far   sky horizon / zenith      hemi sky / ground / I    moon/sun        windows  street  stars moon band
-  day:     { fog: 0xa4a9b0, near: 6, far: 95, horizon: 0xb4b8bd, zenith: 0x7c838c, hemi: [0xd8dee6, 0x8a8478, 1.5], sun: [0xe8ecf0, 0.9], windows: 0x0c1014, street: 0, stars: 0, moon: 0, band: 0.25, snow: 0xffffff, porch: 0x2a2418 },
-  evening: { fog: 0x3a3c48, near: 4, far: 60, horizon: 0x5a4e58, zenith: 0x1c2030, hemi: [0x7a7c98, 0x3a3430, 0.8], sun: [0xc8a8a0, 0.35], windows: 0xffc878, street: 1, stars: 0.3, moon: 0.4, band: 0.15, snow: 0xc8c8d8, porch: 0xffd8a0 },
-  night:   { fog: 0x07090d, near: 3, far: 40, horizon: 0x0c1018, zenith: 0x020308, hemi: [0x384868, 0x0a0a0c, 0.38], sun: [0x8aa0c8, 0.26], windows: 0x14120e, street: 1, stars: 1, moon: 1, band: 0.06, snow: 0x8a90a0, porch: 0x2a2418 },
+  day:     { fog: 0xa4a9b0, near: 6, far: 95, horizon: 0xb4b8bd, zenith: 0x7c838c, hemi: [0xd8dee6, 0x8a8478, 1.5], sun: [0xe8ecf0, 0.9], windows: 0x0c1014, street: 0, stars: 0, moon: 0, band: 0.25, snow: 0xffffff, porch: 0x2a2418, grade: [0.94, 1.0, 1.07], shade: [0.0, 0.012, 0.03], bloom: 0.22, exposure: 1.0, smoke: [0x9aa0a8, 0.4], cloud: [0x8a9098, 0.45] },
+  evening: { fog: 0x3a3c48, near: 4, far: 60, horizon: 0x5a4e58, zenith: 0x1c2030, hemi: [0x7a7c98, 0x3a3430, 0.8], sun: [0xc8a8a0, 0.35], windows: 0xffc878, street: 1, stars: 0.3, moon: 0.4, band: 0.15, snow: 0xc8c8d8, porch: 0xffd8a0, grade: [1.05, 0.98, 0.95], shade: [0.015, 0.01, 0.04], bloom: 0.85, exposure: 1.2, smoke: [0x6a6a78, 0.35], cloud: [0x2c2a38, 0.6] },
+  night:   { fog: 0x07090d, near: 3, far: 40, horizon: 0x0c1018, zenith: 0x020308, hemi: [0x384868, 0x0a0a0c, 0.38], sun: [0x8aa0c8, 0.26], windows: 0x14120e, street: 1, stars: 1, moon: 1, band: 0.06, snow: 0x8a90a0, porch: 0x2a2418, grade: [0.86, 0.96, 1.12], shade: [0.0, 0.008, 0.03], bloom: 1.1, exposure: 1.35, smoke: [0x2a2e36, 0.3], cloud: [0x141a24, 0.75] },
 };
 
 const LIT_HOUSES_AT_NIGHT = ['222', '888']; // someone is always awake in 222 and 888
 
 export class World {
-  constructor() {
+  constructor(renderer = null) {
+    this.renderer = renderer;
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.Fog(0xa4a9b0, 6, 95);
     this.collision = new CollisionWorld();
@@ -36,10 +38,11 @@ export class World {
     this.sun = new THREE.DirectionalLight(0xe8ecf0, 0.9);
     this.sun.position.set(30, 60, -40);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(1024, 1024);
+    this.sun.shadow.mapSize.set(2048, 2048);
     const sc = this.sun.shadow.camera;
-    sc.left = sc.bottom = -30; sc.right = sc.top = 30; sc.near = 1; sc.far = 160;
-    this.sun.shadow.bias = -0.002;
+    sc.left = sc.bottom = -36; sc.right = sc.top = 36; sc.near = 1; sc.far = 200;
+    this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.normalBias = 0.05;
     this.scene.add(this.sun, this.sun.target);
 
     this.town = buildTown(this.scene, this.collision);
@@ -68,8 +71,21 @@ export class World {
     this.patrols = PATROLS.map((def) => new Patrol(this.scene, def, this.heightAt));
     this.patrols.forEach((p) => p.setActive(false));
 
+    this.applyShadowFlags();
     this.time = 'day';
     this.setTime('day');
+  }
+
+  // Everything casts + receives shadows unless it's a glow, a decal,
+  // something see-through, or flagged otherwise.
+  applyShadowFlags(root = this.scene) {
+    root.traverse((o) => {
+      if (!o.isMesh) return;
+      const m = o.material;
+      const basic = m && (m.isMeshBasicMaterial || m.isShaderMaterial || m.transparent);
+      o.castShadow = !basic && !o.userData.noCast;
+      o.receiveShadow = !basic && !o.userData.noReceive;
+    });
   }
 
   addNpc(key, look, [x, z], yaw) {
@@ -94,7 +110,7 @@ export class World {
     this.scene.fog.color.set(p.fog);
     this.scene.fog.near = p.near;
     this.scene.fog.far = p.far;
-    this.atmosphere.setSky(p.horizon, p.zenith, { stars: p.stars, moon: p.moon, band: p.band, snowColor: p.snow });
+    this.atmosphere.setSky(p.horizon, p.zenith, { stars: p.stars, moon: p.moon, band: p.band, snowColor: p.snow, cloud: p.cloud[0], cloudAmt: p.cloud[1] });
     this.hemi.color.set(p.hemi[0]);
     this.hemi.groundColor.set(p.hemi[1]);
     this.hemi.intensity = p.hemi[2];
@@ -120,8 +136,24 @@ export class World {
       l.light.intensity = name === 'night' ? 0 : l.intensity * (name === 'day' ? 0.6 : 1);
       l.bulbMat.color.set(name === 'night' ? 0x2a2418 : 0xffe2a8);
     }
+    this.town.home.moonSpill.intensity = name === 'night' ? 3 : 0;
     this.town.home.tvMat.color.set(name === 'evening' ? 0x6a8aa8 : 0x0a0c0e);
     this.patrols.forEach((pt) => { pt.setActive(name === 'night'); pt.reset(); });
+
+    // Polish layer: light cones, halos, smoke
+    const d = this.town.details;
+    for (const s of d.streetCones) {
+      s.on = !!p.street;
+      s.cone.material.uniforms.uOpacity.value = name === 'night' ? 0.16 : 0.1;
+      s.halo.material.opacity = p.street ? 0.55 : 0;
+    }
+    for (const [num, halos] of Object.entries(d.windowHalos)) {
+      const lit = name === 'evening' || (name === 'night' && LIT_HOUSES_AT_NIGHT.includes(num));
+      for (const sp of halos) sp.material.opacity = lit ? (name === 'night' ? 0.35 : 0.22) : 0;
+    }
+    d.smoke.mat.color.set(p.smoke[0]);
+    d.smoke.mat.opacity = p.smoke[1];
+    this.renderer?.setGrade(p.grade, p.shade, p.bloom, p.exposure);
   }
 
   // Is (x, z) inside your house?
@@ -165,6 +197,8 @@ export class World {
         l.intensity = this.streetOn ? 28 : 0;
       });
     }
+
+    updateDetails(this.town.details, dt, time, camera);
 
     // Red lights on the Facility blink
     const blink = Math.sin(time * 2) > 0.6;

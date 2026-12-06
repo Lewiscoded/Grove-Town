@@ -46,8 +46,9 @@ export function buildHouse(ctx, unit) {
   } else {
     buildInterior(ctx, out, { addLocal, boxLocal, siding });
   }
-  // foundation
-  addLocal(box(10.4, 0.3, 8.4, mat('concrete'), 1.5), 0, 0.05, 0);
+  // foundation (your house's sits flush, so the furniture stands on the floor)
+  if (unit.interior) addLocal(box(10.4, 0.12, 8.4, mat('concrete'), 1.5), 0, -0.05, 0);
+  else addLocal(box(10.4, 0.3, 8.4, mat('concrete'), 1.5), 0, 0.05, 0);
 
   // ---------- roof (ridge runs front to back) ----------
   const slope = Math.atan2(1.6, 4);
@@ -71,15 +72,16 @@ export function buildHouse(ctx, unit) {
   addLocal(box(1.4, 0.15, 2.4, mat('concrete')), 5.7, 0.08, 0);          // step
   addLocal(box(1.6, 0.08, 2.4, mat('roof')), 5.8, 2.6, 0);               // canopy
   out.porchMat = glow(0x2a2418);
-  addLocal(box(0.12, 0.12, 0.12, out.porchMat), 5.15, 2.3, 0.9);         // porch bulb
+  addLocal(box(0.12, 0.12, 0.12, out.porchMat), 5.2, 2.3, 0.9);         // porch bulb
   for (const lz of [-2.6, 2.6]) {
-    addLocal(box(0.04, 0.9, 1.2, windowMat), 5.08, 1.55, lz);
-    addLocal(box(0.06, 1.05, 1.35, trim), 5.02, 1.55, lz);
+    // (in front of the 0.2m-thick interior wall too, so nothing z-fights)
+    addLocal(box(0.04, 0.9, 1.2, windowMat), 5.15, 1.55, lz);
+    addLocal(box(0.06, 1.05, 1.35, trim), 5.11, 1.55, lz);
   }
   const plate = box(0.04, 0.3, 0.6, lambert(0xffffff, { map: signTexture([unit.num], { bg: '#1c2a3a', fg: '#e8e4da', w: 64, h: 32 }) }), 99);
   const uv = plate.geometry.attributes.uv;
   for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 99 / 0.6, uv.getY(i) * 99 / 0.3);
-  addLocal(plate, 5.13, 2.05, -1.0);
+  addLocal(plate, 5.16, 2.05, -1.0);
 
   if (!unit.interior) {
     out.doorMesh = addLocal(box(0.08, 2.1, 1.1, mat('darkWood')), 5.06, 1.05, 0);
@@ -139,8 +141,9 @@ function buildInterior(ctx, out, { addLocal, boxLocal, siding }) {
   // Floor + ceiling
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(9.8, 7.8), lambert(0xffffff, { map: mat('floor').map }));
   floor.rotation.x = -Math.PI / 2;
-  addLocal(floor, 0, 0.21, 0);
+  addLocal(floor, 0, 0.02, 0);
   floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
   addLocal(box(10, 0.1, 8, lambert(0xd8d4ca)), 0, WALL_H + 0.05, 0);
 
   // Front door (opens inward; collider switched off when open)
@@ -150,7 +153,7 @@ function buildInterior(ctx, out, { addLocal, boxLocal, siding }) {
   const knob = box(0.08, 0.06, 0.06, mat('metal'));
   knob.position.set(-0.06, 1.0, 1.0);
   hinge.add(slab, knob);
-  addLocal(hinge, 4.96, 0.2, -0.6);
+  addLocal(hinge, 4.96, 0.02, -0.6);
   out.doorHinge = hinge;
   out.doorCollider = boxLocal(4.85, -0.6, 5.05, 0.6);
   out.setDoor = (open) => {
@@ -207,6 +210,11 @@ function buildInterior(ctx, out, { addLocal, boxLocal, siding }) {
     buildLamp(ctx, ...lampPos(out, 2.6, 0.2), { intensity: 6, distance: 9 }),
     buildLamp(ctx, ...lampPos(out, -2.5, -2.0), { intensity: 4, distance: 7 }),
   ];
+  // Moonlight spilling in through your bedroom window at night
+  out.moonSpill = new THREE.PointLight(0x7088c0, 0, 6, 1.5);
+  const [mx, mz] = out.W(-2.6, -3.2);
+  out.moonSpill.position.set(mx, 1.6, mz);
+  ctx.scene.add(out.moonSpill);
 
   // Anchor points the story uses (world coords)
   out.points = {

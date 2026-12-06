@@ -14,7 +14,7 @@ import { LocalPlayer } from './player/LocalPlayer.js';
 import { Viewmodel } from './player/Viewmodel.js';
 import { UI } from './ui/UI.js';
 import { Story, CHAPTER_LABELS } from './story/Story.js';
-import { lambert } from './render/materials.js';
+import { lambert, PSX_SNAP } from './render/materials.js';
 import { paperTexture } from './render/textures.js';
 
 const SAVE_KEY = 'grovetown.save.v1';
@@ -28,12 +28,14 @@ export class Game {
     Settings.onChange((k, v) => {
       if (k === 'fov') { this.camera.fov = v; this.camera.updateProjectionMatrix(); }
       if (k === 'volume') this.audio.setVolume(v);
+      if (k === 'wobble') PSX_SNAP.value = v ? CONFIG.render.vertexSnap : 100000;
     });
+    PSX_SNAP.value = Settings.get('wobble') ? CONFIG.render.vertexSnap : 100000;
 
     this.input = new Input(this.renderer.canvas);
     this.audio = new AudioManager();
     this.ui = new UI();
-    this.world = new World();
+    this.world = new World(this.renderer);
     this.world.scene.add(this.camera);
     this.player = new LocalPlayer(this.camera, [0, 0, 0], this.world.heightAt);
     this.player.onStep = (sprint) => { if (this.world.isIndoors(this.player.pos.x, this.player.pos.z) || Math.random() < 0.9) this.audio.footstep(sprint); };
