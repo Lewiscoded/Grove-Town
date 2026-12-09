@@ -5,6 +5,8 @@ Built with three.js — runs in the browser, nothing to install.
 
 **▶ Play: https://lewiscoded.github.io/Grove-Town/**
 
+![Grove Town](images/grove-town-thumbnail.png)
+
 > Grove Town is where the Facility's guards, staff and their families live.
 > You're sixteen. You live in Unit 333. Your Youth Work Order came this morning.
 > Be home before the siren.
