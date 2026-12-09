@@ -282,7 +282,7 @@ function chainFence(ctx, a, b, { h = 2.6, gate = false } = {}) {
     const t = i / posts;
     place(ctx, box(0.08, h + 0.2, 0.08, gate ? mat('yellowPaint') : mat('darkMetal')), ax + (bx - ax) * t, (h + 0.2) / 2, az + (bz - az) * t);
   }
-  const net = box(alongX ? len : 0.03, h, alongX ? 0.03 : len, lambert(0x8a9096, { map: mesh.map, transparent: true, opacity: 0.32, depthWrite: false }), 0.4);
+  const net = box(alongX ? len : 0.03, h, alongX ? 0.03 : len, lambert(0x8a9096, { map: mesh.map, transparent: true, opacity: 0.13, depthWrite: false }), 0.4);
   net.userData.noCast = true;
   place(ctx, net, cx, h / 2, cz);
   for (const y of [0.1, h - 0.05]) place(ctx, box(alongX ? len : 0.05, 0.05, alongX ? 0.05 : len, mat('darkMetal')), cx, y, cz);
