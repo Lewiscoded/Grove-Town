@@ -189,7 +189,6 @@ export class PSXRenderer {
     this.onResize = null; // game hooks in here to fix the camera aspect
 
     window.addEventListener('resize', () => this.resize());
-    Settings.onChange((k) => { if (k === 'pixelScale') this.resize(); });
     this.resize();
   }
 
@@ -204,7 +203,7 @@ export class PSXRenderer {
   resize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    const s = Settings.get('pixelScale') || CONFIG.render.pixelScale;
+    const s = CONFIG.render.pixelScale; // fixed: the look the game is tuned for
     this.renderer.setSize(w, h);
     const lw = Math.max(1, Math.floor(w / s));
     const lh = Math.max(1, Math.floor(h / s));
