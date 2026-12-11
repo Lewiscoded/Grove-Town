@@ -1,6 +1,6 @@
 # Grove Town
 
-A first-person horror game by **lewiscoded**, set in the Horrithion universe.
+A first-person horror game by **lewiscoded**.
 Built with three.js — runs in the browser, nothing to install.
 
 **▶ Play: https://lewiscoded.github.io/Grove-Town/**

@@ -1,5 +1,5 @@
 // =============================================================
-// main.js — entry point. Grove Town, a Horrithion story.
+// main.js — entry point. Grove Town.
 // =============================================================
 
 import { Game } from './Game.js';
