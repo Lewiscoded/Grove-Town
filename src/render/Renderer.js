@@ -30,8 +30,15 @@ const BRIGHT_FRAGMENT = /* glsl */ `
   uniform sampler2D tDiffuse;
   uniform float uThreshold;
   varying vec2 vUv;
+  // Apple GPUs (Metal) can produce NaN pixels, e.g. from flat-shaded
+  // triangles too small to have a normal. Bloom used to smear one bad
+  // pixel into a black box for a frame. Bad values are zeroed here.
+  vec3 safe(vec3 c) {
+    if (any(isnan(c)) || any(isinf(c)) || !(c.r + c.g + c.b < 1e4)) return vec3(0.0);
+    return clamp(c, 0.0, 64.0);
+  }
   void main() {
-    vec3 c = texture2D(tDiffuse, vUv).rgb;
+    vec3 c = safe(texture2D(tDiffuse, vUv).rgb);
     float l = max(c.r, max(c.g, c.b));
     gl_FragColor = vec4(c * smoothstep(uThreshold, uThreshold + 0.6, l), 1.0);
   }
@@ -46,6 +53,7 @@ const BLUR_FRAGMENT = /* glsl */ `
     c += texture2D(tDiffuse, vUv - uDir * 1.385).rgb * 0.316;
     c += texture2D(tDiffuse, vUv + uDir * 3.231).rgb * 0.070;
     c += texture2D(tDiffuse, vUv - uDir * 3.231).rgb * 0.070;
+    if (any(isnan(c)) || any(isinf(c))) c = vec3(0.0);
     gl_FragColor = vec4(c, 1.0);
   }
 `;
@@ -67,6 +75,13 @@ const POST_FRAGMENT = /* glsl */ `
   varying vec2 vUv;
 
   float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+  // Apple GPUs (Metal) can produce NaN pixels, e.g. from flat-shaded
+  // triangles too small to have a normal. Bloom used to smear one bad
+  // pixel into a black box for a frame. Bad values are zeroed here.
+  vec3 safe(vec3 c) {
+    if (any(isnan(c)) || any(isinf(c)) || !(c.r + c.g + c.b < 1e4)) return vec3(0.0);
+    return clamp(c, 0.0, 64.0);
+  }
 
   // Filmic curve: keeps bright hot-spots from blowing out
   vec3 aces(vec3 x) {
@@ -104,7 +119,7 @@ const POST_FRAGMENT = /* glsl */ `
     col.r = texture(tDiffuse, uv + ca).r;
     col.g = texture(tDiffuse, uv).g;
     col.b = texture(tDiffuse, uv - ca).b;
-    col += texture(tBloom, uv).rgb * uBloom;
+    col = safe(col) + safe(texture(tBloom, uv).rgb) * uBloom;
     col = aces(col * uExposure);
     col = linearToOutputTexel(vec4(col, 1.0)).rgb;
 
@@ -112,7 +127,7 @@ const POST_FRAGMENT = /* glsl */ `
     col *= uBrightness;
     float lum = dot(col, vec3(0.299, 0.587, 0.114));
     col = mix(col, col * uGrade, 0.85);
-    col += uShadowTint * pow(1.0 - lum, 3.0);
+    col += uShadowTint * pow(clamp(1.0 - lum, 0.0, 1.0), 3.0);
     col = mix(vec3(lum), col, 1.12);           // a touch more saturation
     col = mix(col, vec3(lum), uFear * 0.45);   // colour drains when you're seen
 
